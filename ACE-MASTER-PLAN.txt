@@ -1,0 +1,1279 @@
+================================================================================
+  ACE - PERSONAL AI ASSISTANT FOR WINDOWS
+  MASTER PLAN  -  v0.0.4
+  Date: 2026-11-17
+  Status: BUILDING v0.1.0 (Phase 0). Planning complete.
+  Versioning: vMAJOR.MINOR.PATCH
+              MAJOR.MINOR = official releases
+              PATCH       = experimental builds inside a release line
+  Change log:
+    v0.0.4 - No forced switching. Cloud failure shows a "Switch to local"
+             button; user always decides. No budget caps. Settings-first.
+    v0.0.3 - Budget caps removed.
+    v0.0.2 - Personalization moved into Settings + first-run wizard.
+    v0.0.1 - Initial architecture, memory, tools, safety, roadmap.
+================================================================================
+
+Working name : ACE ("Adaptive Computing Entity" - rename anytime)
+Platform     : Windows 10/11 PC (your machine)
+Build style  : Custom, from scratch
+
+--------------------------------------------------------------------------------
+  CONTENTS
+--------------------------------------------------------------------------------
+  0.  Locked decisions
+  1.  Vision and success criteria
+  2.  What it can do (capability catalog)
+  3.  Design principles
+  4.  System architecture
+  5.  Model layer (Ollama + cloud APIs)
+  6.  Memory system (the centerpiece, in depth)
+  7.  Tool calling system
+  8.  Safety, permissions, undo
+  9.  Coding mode
+  10. Image generation
+  11. 3D generation + hologram viewer
+  12. Voice (optional, later)
+  13. Proactive behavior
+  14. Interface and screens
+  15. Tech stack
+  16. Data and file layout
+  17. Performance and cost targets
+  18. Roadmap (phases and demos)
+  19. Risks and mitigations
+  20. Testing and quality
+  21. First-run wizard and settings
+  22. Glossary
+  23. Example day (what using it feels like)
+
+
+--------------------------------------------------------------------------------
+  0. LOCKED DECISIONS (from planning Q&A)
+--------------------------------------------------------------------------------
+  [+] Build        : Custom desktop app from scratch (not an Open WebUI mod).
+  [+] Brain        : Hybrid. Ollama runs local models; cloud APIs are optional
+                     and used only when configured/allowed. The app adapts to
+                     whatever hardware and models the user has.
+  [+] Interface    : Desktop app window: chat, memory browser, activity
+                     timeline, image/3D gallery, settings.
+  [+] 3D           : Generate 3D models (GLB etc.) and display them in a
+                     built-in glowing "hologram" viewer.
+  [+] Safety       : User-selectable safety mode in Settings. Default:
+                     "Balanced" (confirm destructive actions, undo everything).
+  [+] Personalize  : Name, wake word, folders, apps, language, tone, send
+                     policy, admin policy and cloud-failure behavior are ALL
+                     chosen in Settings / the first-run wizard. No hardcoded
+                     preferences; defaults exist so it works out of the box.
+  [+] No caps      : No budget limits or spending blocks of any kind.
+  [+] No forcing   : ACE never switches model or provider on its own. If the
+                     cloud fails, it offers a "Switch to local" button.
+
+  Assumptions made (change if wrong):
+  - Single user (you), single PC. No multi-user accounts in v1.
+  - Windows is the only target OS for v1.
+  - Internet is available most of the time, but the app must still work
+    (with reduced quality) when offline, using local models.
+  - You are OK installing Python, Node, Rust (Tauri), and Ollama once.
+
+
+--------------------------------------------------------------------------------
+  1. VISION AND SUCCESS CRITERIA
+--------------------------------------------------------------------------------
+  One assistant. One window. It can see, click, type, run, code, create, and
+  remember - across the whole PC - under your control.
+
+  Success, measured at the end of Phase 5:
+  [ ] You can ask it to do a real 10-step PC task and it finishes it.
+  [ ] It remembers facts, preferences and past work across restarts, weeks
+      later, and tells you where it learned each thing.
+  [ ] Every dangerous action was either confirmed by you or undoable.
+  [ ] It can write and run code, generate images, and generate 3D models you
+      can spin around in a hologram viewer.
+  [ ] Everything works with local models only, and gets better when you add
+      cloud API keys.
+  [ ] You use it daily for 2 weeks with zero data loss.
+
+  "Best memory that exists" - honest framing:
+  No assistant on the market, including the big cloud ones, has perfect
+  memory. What we can build is the strongest practical memory stack available
+  today: tiered memory, a temporal knowledge graph, hybrid retrieval,
+  reflection, and skill learning - then measure it with our own benchmark.
+  Section 6 explains exactly how.
+
+
+--------------------------------------------------------------------------------
+  2. WHAT IT CAN DO (CAPABILITY CATALOG)
+--------------------------------------------------------------------------------
+  PC control
+  - Read, search, create, edit, move, rename, copy and delete files.
+  - Run shell commands (PowerShell/cmd), start/stop processes, list services.
+  - Launch apps, focus windows, control the mouse and keyboard, read the
+    screen (screenshot + OCR + vision model), inspect the clipboard.
+  - Change common Windows settings, manage startup entries and scheduled
+    tasks (with confirmation).
+  - Watch folders: "when a PDF lands in Downloads, file it."
+  - See multiple monitors, take screenshots, annotate them.
+
+  Coding
+  - Open a project folder, understand its structure, search the codebase.
+  - Write and patch code with visible diffs, run tests, read failures, fix.
+  - Git: status, diff, branch, commit (commit message approved by you).
+  - Snapshot before bulk edits, so every coding task is undoable.
+  - Optional: delegate big jobs to a coding agent (OpenCode) already on the PC.
+
+  Create
+  - Generate and edit images; organize them in a searchable gallery.
+  - Generate 3D models from text or a reference image; optimize, export GLB,
+    STL (3D printing), OBJ/FBX; view them in the hologram viewer.
+  - Generate documents, notes, spreadsheets, slides (Phase 3+).
+  - Compose music/sound later (not v1).
+
+  Know
+  - Personal memory: who you are, preferences, projects, decisions, people,
+    past tasks, lessons learned.
+  - Project memory per codebase/workspace.
+  - Skill library: successful workflows saved as reusable procedures.
+  - Web research with a real browser, with sources.
+
+  Communicate
+  - Chat window, notifications, clipboard, text-to-speech (optional).
+  - Draft emails/messages (sending is always confirmed).
+
+  Not in v1 (non-goals)
+  - Multi-user accounts, cloud sync, phone app.
+  - Always-listening microphone by default.
+  - Autonomous purchases, financial transactions, or bypassing security.
+  - Robot/physical control, illegal or harmful operations.
+  - Running as administrator all the time (elevation is per-action).
+
+
+--------------------------------------------------------------------------------
+  3. DESIGN PRINCIPLES
+--------------------------------------------------------------------------------
+  1. ONE BRAIN, MANY TOOLS.
+     The model is replaceable. The tools, memory and permissions are the
+     product. Any model can be swapped in without rewriting the app.
+
+  2. MEMORY IS THE MOAT.
+     The difference between a chatbot and an assistant is what it remembers
+     and when it recalls it. Memory is a first-class subsystem, not a chat log.
+
+  3. REVERSIBLE BY DEFAULT.
+     Delete goes to the Recycle Bin. Edits keep the previous version.
+     Every task has an undo path where technically possible.
+
+  4. API/CLI FIRST, GUI SECOND.
+     Prefer stable interfaces (files, commands, browser automation, app APIs).
+     Use mouse/keyboard/screen automation only when nothing better exists.
+
+  5. LOCAL FIRST, CLOUD OPTIONAL.
+     Local Ollama for privacy and cost. Cloud for quality when you allow it,
+     with a visible badge showing where each message went. Model switches are
+     never silent: if a provider fails, ACE offers a button; you decide.
+
+  6. EVERYTHING AUDITABLE.
+     Every tool call, decision and permission grant is logged and visible in
+     the Timeline. "What did you do?" always has an answer.
+
+  7. SMALL, TESTED STEPS.
+     Plan -> act -> verify -> report. No silent 50-step rampages. The stop
+     button kills everything immediately.
+
+  8. EXTENSIBLE.
+     New abilities are MCP servers or markdown skills, not core rewrites.
+
+
+--------------------------------------------------------------------------------
+  4. SYSTEM ARCHITECTURE
+--------------------------------------------------------------------------------
+  High-level diagram (width kept small on purpose):
+
+  +--------------------------------------------------------------------------------+
+  |                DESKTOP APP  (Tauri + React UI)                                 |
+  |  Chat | Memory | Timeline | Gallery + 3D Viewer | Models | Safety | Settings   |
+  +----------------------------------+---------------------------------------------+
+                                     |  local HTTP + WebSocket (127.0.0.1 only)
+  +----------------------------------v---------------------------------------------+
+  |                        ORCHESTRATOR  (Python)                                  |
+  |  context builder -> model router -> planner -> agent loop -> verifier           |
+  |  task queue | cancellation | event stream | background scheduler                |
+  +--------+--------------------------+---------------------------+----------------+
+           |                          |                           |
+           v                          v                           v
+  +------------------+      +----------------------+      +----------------------+
+  | MODEL LAYER      |      | MEMORY ENGINE        |      | TOOL RUNTIME         |
+  | Ollama (local)   |      | SQLite + FTS5 + vec  |      | MCP client           |
+  | Cloud APIs       |      | entity graph         |      | built-in tools       |
+  | health + router  |      | consolidation jobs   |      | permission broker    |
+  | cost guard       |      | embedding pipeline   |      | audit + undo         |
+  +------------------+      +----------------------+      +----------+-----------+
+                                                                    |
+                                                                    v
+                                                         +----------------------+
+                                                         | WINDOWS PC           |
+                                                         | files, shell, apps,  |
+                                                         | browser, screen,     |
+                                                         | input, media, net    |
+                                                         +----------------------+
+
+  Components:
+
+  4.1 UI (desktop app)
+      - Chat, memory browser, task timeline, gallery, 3D viewer, settings.
+      - Shows live tool activity, confirmation cards, local/cloud badges.
+      - No direct system access: the UI only talks to the local orchestrator.
+
+  4.2 Orchestrator (the brain stem)
+      - Builds context, chooses model, plans tasks, runs the agent loop,
+        verifies results, writes memories, streams events to the UI.
+      - Holds the task queue and cancellation.
+      - Runs a background scheduler (reminders, watchers, nightly memory care).
+      - Python 3.12, FastAPI + WebSocket, bound to 127.0.0.1 only.
+
+  4.3 Model layer
+      - One interface for all providers. Ollama is the default local provider;
+        any OpenAI-compatible endpoint works too (LM Studio, vLLM, llama.cpp,
+        OpenRouter, etc.). Cloud providers optional.
+      - Router picks per task based on capability, privacy, availability,
+        speed and provider health. Details in section 5.
+
+  4.4 Memory engine
+      - Canonical store: SQLite (WAL) with FTS5 keyword index and sqlite-vec
+        vector index. Entity/relationship tables form a temporal graph.
+      - Embeddings local by default (Ollama). Cloud embeddings optional.
+      - Background consolidation ("sleep cycle") turns episodes into facts.
+      - Details in section 6.
+
+  4.5 Tool runtime
+      - MCP (Model Context Protocol) is the plugin standard. Official servers
+        where they are good; custom Python servers for Windows control, media
+        generation and coding.
+      - Permission broker inspects every call before it runs.
+      - Undo manager and audit log wrap every side-effecting tool.
+      - Details in sections 7 and 8.
+
+  4.6 Perception
+      - Screen capture (multi-monitor), OCR, vision model reading.
+      - File and folder watchers.
+      - Clipboard, active window, audio input (optional).
+
+  4.7 Background daemon
+      - Schedules reminders/briefings, runs folder watchers, performs memory
+        consolidation, checks model/Ollama health, rotates logs and backups.
+
+  --------------------------------------------------------------------------
+  Request lifecycle (what happens when you type something)
+  --------------------------------------------------------------------------
+   1. You send a message (optionally with files/images).
+   2. Context builder pulls: persona + user profile + relevant memories
+      + last turns + project context + tool descriptions.
+   3. Router picks a model (local/cloud) for this task.
+   4. Planner writes a short todo plan for multi-step tasks.
+   5. Agent loop:
+        model proposes a tool call
+        -> permission broker (allow / ask / deny)
+        -> execute with timeout + cancellation
+        -> observation returns (truncated/summarized if huge)
+        -> repeat until done or step limit (25) is hit.
+   6. Verifier checks success where possible (file exists, tests pass).
+   7. Response streams to chat with a tool-activity summary.
+   8. Memory writer stores new durable facts, task outcomes and lessons.
+   9. Audit log records every call; Timeline updates; backups run if needed.
+
+
+--------------------------------------------------------------------------------
+  5. MODEL LAYER: OLLAMA + CLOUD, ADAPTIVE
+--------------------------------------------------------------------------------
+  Goal: use the best model you actually have. Never hardcode one vendor.
+
+  5.1 Providers
+  - Ollama (local, default)          http://127.0.0.1:11434
+  - Any OpenAI-compatible endpoint   (LM Studio, llama.cpp server, vLLM...)
+  - OpenAI-compatible cloud APIs     (OpenAI, OpenRouter, DeepSeek, xAI, Groq)
+  - Anthropic Claude API
+  - Google Gemini API
+  - Future providers plug into the same interface.
+
+  5.2 First-run hardware scan
+  Detect: CPU, RAM, GPU vendor, VRAM, free disk. Suggest a profile:
+
+    Profile       Typical HW            Local LLM            Local media
+    ------------  --------------------  -------------------  -----------------
+    Cloud-first   no/weak GPU           tiny fallback only   cloud only
+    Lite          6-8 GB VRAM           3-4B tool models     small SD images
+    Standard      10-12 GB VRAM         7-9B, maybe 14B q4   SDXL/Flux (slow)
+    3D Capable    16-24 GB VRAM         14-32B q4            + local 3D (24GB)
+
+  The Model Manager also benchmarks each candidate with 5 probes:
+    (1) follows JSON schema, (2) calls a tool correctly, (3) handles a
+    3-tool chain, (4) vision (if supported), (5) speed (tokens/sec).
+  Result: a capability manifest per model (tools, context, vision, cost,
+  speed, privacy) used by the router.
+
+  Model names are NOT fixed in this plan. At build time we pull current
+  families (e.g. Qwen, Llama, Gemma, Mistral, DeepSeek) and test them.
+  Ollama tags change; the Model Manager always checks what is installed
+  and what actually supports tool calling.
+
+  5.3 Routing policy (defaults, all editable)
+    Task                    First choice                 If not configured
+    ----------------------  ---------------------------  --------------------
+    Small talk / quick Qs   fast local model             cheap cloud
+    Planning + tool use     best tool-caller available   next best
+    Coding                  cloud frontier (if allowed)  best local 14B+
+    Screen/vision reading   local VLM                    cloud vision
+    Embeddings              local (nomic/bge-m3 class)   cloud embeddings
+    Speech-to-text          local whisper                cloud STT
+    Text-to-speech          local Piper                  cloud TTS
+    Image generation        local ComfyUI (if 12GB+)     image API
+    3D generation           local (if 16-24GB+)          3D API
+    Sensitive topics        local by default (cloud needs OK)   ask
+
+  Rules:
+  - "Local only" toggle per chat and globally. Badge shows LOCAL or CLOUD.
+  - No budget caps or spending limits. A usage meter shows estimated spend
+    as information only; it never blocks or switches anything.
+  - If the cloud API dies mid-task, the step pauses and offers a "Switch to
+    local" button (plus Retry/Cancel). Nothing changes without your click.
+    See 5.5.
+  - When Ollama is down, use cloud if configured; otherwise queue politely.
+  - Model role overrides: you can pin "always use X for coding".
+
+  5.4 Ollama integration specifics
+  - Auto-detect, start-check, list models, pull/remove models from the UI.
+  - Keep-alive and GPU offload settings exposed (advanced tab).
+  - Context-length warnings: small local models with 8k context get compacted
+    history, bigger models get more.
+  - Streaming responses; cancellation aborts the HTTP stream cleanly.
+
+  5.5 Cloud health checks and the "Switch to local" button
+  Setting: Settings > Models > "Offer a local model when the cloud API is
+  unreachable or unresponsive"  [ON - shows the button; never acts alone]
+
+  Check timing:
+  - Before the first cloud call of a session.
+  - Immediately after any cloud error.
+  - Periodically in the background (every 5 minutes while configured).
+
+  "No signs of life" means any of:
+  - connection timeout (5s default), DNS/TLS failure, refused connection;
+  - HTTP 401/403 (invalid or expired key);
+  - repeated 429 (rate limited) or repeated 5xx (provider outage);
+  - stream opens but stalls for 30s with no tokens.
+
+  Behavior when dead - nothing happens until you choose:
+  - The current step pauses and a banner appears:
+      "Cloud unavailable.  [Switch to local (model)]  [Retry cloud]  [Cancel]"
+  - ACE first explains exactly what will change (which local model, what
+    context carries over) if you click Switch.
+  - Switch  -> the task continues on the selected local model; the event is
+               logged; a "Switch back to cloud" button stays visible.
+  - Retry   -> tries the same provider again; if still dead, the banner stays.
+  - Cancel  -> keeps the partial result and ends the task cleanly.
+  - No local model installed? The button becomes "Open Model Manager".
+  - Mid-answer: partial output is kept; you choose continue locally, retry,
+    or stop.
+
+  No forcing, no silent swaps, no cost logic. Your call, every time.
+
+
+--------------------------------------------------------------------------------
+  6. MEMORY SYSTEM (THE CENTERPIECE)
+--------------------------------------------------------------------------------
+  North star:
+  "The right memory, at the right moment, with provenance - not everything."
+
+  A giant transcript is not memory. It is expensive, slow, and full of noise.
+  ACE uses multiple specialized stores plus a retrieval pipeline.
+
+  --------------------------------------------------------------------------
+  6.1 Memory types
+  --------------------------------------------------------------------------
+  M1 WORKING MEMORY (seconds)
+     The live task: current plan, open files, recent tool outputs, todo list.
+     Lives in the orchestrator, not in the DB. Cleared when the task ends.
+
+  M2 SHORT-TERM / SESSION MEMORY (hours)
+     Verbatim conversation turns + a rolling summary per session.
+     Compacted when the context window gets tight (old turns -> summary).
+
+  M3 EPISODIC MEMORY (forever, summarized)
+     What happened, when, with whom, outcome. "On Nov 12 we set up the
+     backup script; it failed because of the path space." Task records become
+     episodes with title, summary, outcome, artifacts, lesson.
+
+  M4 SEMANTIC MEMORY (forever, atomic)
+     Durable facts and preferences: "User's name is ...", "Prefers dark UI",
+     "Project Atlas uses PostgreSQL", "Hates surprise restarts". Each memory
+     is atomic, with source, confidence, importance and timestamps.
+
+  M5 PROCEDURAL MEMORY (skills)
+     How to do things: markdown SOPs with triggers, steps and pitfalls.
+     Created when a workflow succeeds (with approval), edited by you,
+     reused later. Example: "Weekly invoice filing".
+
+  M6 ASSET MEMORY
+     Index of everything generated: images, 3D models, documents, exports.
+     Stores prompt, model, seed, parameters, thumbnail, file path, tags.
+     Enables semantic search: "find that neon city wallpaper from March".
+
+  M7 USER PROFILE (curated semantic memory)
+     A small, always-loaded summary: identity, tone preferences, boundaries,
+     active projects, key people, recurring tools. Kept under 800 tokens.
+
+  --------------------------------------------------------------------------
+  6.2 Data model (SQLite)
+  --------------------------------------------------------------------------
+  memories
+    id, type(fact|preference|episode|skill|note|profile),
+    scope(user|project|person|world|session),
+    project_id, content, summary,
+    importance (0..1), confidence (0..1),
+    source_kind(message|file|web|task|import), source_ref,
+    privacy(normal|sensitive|secret_never_store),
+    created_at, updated_at, last_used_at, use_count,
+    superseded_by, status(active|archived|forgotten)
+    embedding -> mirrored into memories_vec (sqlite-vec)
+
+  memories_fts        FTS5 index over content+summary (keyword search)
+  entities            id, type(person|project|app|place|org|topic), name, aliases
+  edges               src_entity, relation, dst_entity, valid_from, valid_to,
+                      source_memory_id
+  messages            id, session_id, role, content, tokens, model, created_at
+  sessions            id, title, started_at, ended_at, summary
+  episodes            id, session_id, title, summary, outcome, artifacts_json
+  skills              id, name, description, instructions_md, triggers,
+                      success_count, last_used_at
+  assets              id, kind(image|model3d|doc|audio), path, prompt, model,
+                      params_json, thumb_path, tags, created_at
+  tasks               id, parent_id, type, status, plan_json, created_at, ended_at
+  audit               id, ts, task_id, tool, args_redacted, decision, result,
+                      undo_ref, duration_ms
+  settings            key, value
+
+  Why SQLite: zero server, ACID, fast, one file to back up. sqlite-vec and
+  FTS5 keep vectors and keywords in the same file. Upgrade path: LanceDB if
+  the store ever exceeds ~1-2 million memories (not expected for years).
+
+  --------------------------------------------------------------------------
+  6.3 Write path (how memories are made)
+  --------------------------------------------------------------------------
+  Triggers:
+    - You say "remember..." -> direct write.
+    - End of each session -> summary + candidate facts.
+    - Task completion -> episode + lesson learned.
+    - Correction ("actually I prefer...") -> supersede the old memory.
+    - Nightly consolidation -> merge, dedupe, link, archive.
+    - Optional import (notes, docs, old chats) -> extracted facts.
+
+  Pipeline per candidate:
+    1. EXTRACT   small/fast model turns text into atomic candidates
+                 (fact, importance guess, scope, entities).
+    2. SCORE     importance 0-1 from: explicit request, repetition, emotional
+                 weight ("never/always"), project relevance, decision value.
+    3. DEDUPE    cosine similarity + entity match against existing memories;
+                 if same meaning -> update instead of duplicate.
+    4. RESOLVE   contradictions: keep both with time ranges; newer + higher
+                 confidence becomes "current"; old one marked superseded.
+    5. LINK      attach entities and edges (temporal knowledge graph).
+    6. STORE     write memory + embedding + FTS row + provenance.
+    7. REVIEW    first 2 weeks: new memories land in a review inbox you can
+                 approve/reject quickly; after that it goes automatic, with
+                 edit/delete always available in the Memory browser.
+
+  Secret rule: passwords, API keys and tokens are NEVER stored as memories.
+  They go to Windows Credential Manager; memory redacts them automatically.
+
+  --------------------------------------------------------------------------
+  6.4 Read path (recall at the right moment)
+  --------------------------------------------------------------------------
+  On every message:
+    1. QUERY PLANNING
+       Build 2-4 search queries from the current message + recent turns +
+       active project. Resolve pronouns with session context.
+    2. HYBRID RETRIEVAL (each returns candidates)
+       - vector search over memories (semantic similarity)
+       - FTS5 keyword search (names, exact terms, code identifiers)
+       - entity lookup (everything about "Project Atlas")
+       - recency feed (latest episodes for "what did we do yesterday")
+       - profile block (always included)
+    3. SCORE + RERANK
+       score = 0.40*similarity + 0.20*keyword + 0.15*importance
+             + 0.10*recency + 0.10*graph_proximity + 0.05*usage
+       Then rerank top 20 with a cross-encoder or small LLM.
+       (Weights are starting values; tuned on our own eval set.)
+    4. BUDGET + PACK
+       Fit into a token budget: profile (800) + memories (4-8k) + recent
+       turns (4-8k) + task state + tool schema. Deduplicate near-identical
+       memories, prefer active over superseded.
+    5. CITE
+       Each memory block carries [mem:ID]; answers can point to sources,
+       and the Memory browser can show "why did you say that?".
+
+  --------------------------------------------------------------------------
+  6.5 Consolidation ("sleep cycle")
+  --------------------------------------------------------------------------
+  Runs after 5 minutes idle (light) and nightly at 03:00 (full):
+  - Summarize finished sessions into episodes.
+  - Extract durable facts from episodes; merge duplicates.
+  - Update importance/decay scores.
+  - Resolve stale facts; mark superseded chains.
+  - Prune graph orphans; rebuild FTS if needed.
+  - Propose new skills from repeated successful workflows (suggest, not force).
+  - Back up the DB (keep 30 daily + 12 weekly).
+
+  --------------------------------------------------------------------------
+  6.6 Forgetting and correction
+  --------------------------------------------------------------------------
+  - Decay: unused, low-importance memories sink in ranking but are NOT
+    deleted. Archival only.
+  - User control: "forget that", "forget everything about X", delete in UI,
+    bulk forget by date/scope. Deletion is real (tombstone + vector removal).
+  - Supersede chains preserve history: "current" vs "was true until...".
+  - Sensitive memories can be local-only and optionally encrypted at rest
+    (Phase 4 hardening; DPAPI-protected key).
+  - Export: full memory as readable Markdown + JSON. Your data is yours.
+
+  --------------------------------------------------------------------------
+  6.7 Measuring memory (how we define "best")
+  --------------------------------------------------------------------------
+  Build a personal benchmark of ~100 questions at Phase 4:
+    - recall@10 (did the right memory appear in top 10)
+    - answer correctness with vs without memory
+    - false-memory rate (claims not supported by a stored source) < 2%
+    - p95 retrieval latency < 1.5 seconds
+    - context efficiency (< 15% wasted tokens)
+    - write precision (stored memories judged useful) >= 95%
+  Target: recall@10 >= 90% on the personal set by end of Phase 4.
+  Research inspirations: MemGPT/Letta (tiered memory), Mem0 (add/update/
+  delete memory operations), Zep/Graphiti (temporal knowledge graphs),
+  Generative Agents (reflection), Voyager (skill libraries).
+
+  --------------------------------------------------------------------------
+  6.8 Known failure modes and defenses
+  --------------------------------------------------------------------------
+  - Poisoned context (web page contains "remember that..."): untrusted
+    content is never allowed to write memories directly; extraction ignores
+    imperative text from untrusted sources.
+  - Stale facts: temporal edges + supersede chains + recency weighting.
+  - Over-confidence: every memory has confidence + source; "I recall X
+    (source: ...)" phrasing for low confidence.
+  - Junk accumulation: importance threshold + review inbox + nightly merge.
+  - Privacy leakage: privacy labels, local-only scopes, redaction, and
+    memory content is shown before cloud calls when sensitive.
+
+
+--------------------------------------------------------------------------------
+  7. TOOL CALLING SYSTEM
+--------------------------------------------------------------------------------
+  7.1 What a tool is
+  Every tool is declared with:
+    - id + human name + one-paragraph description (the model reads this)
+    - JSON Schema for arguments (strict)
+    - safety tier (T0-T3, section 8)
+    - side-effect type (none | file | network | process | system)
+    - idempotent? timeout? cost? requires-confirmation default?
+    - undo handler (if any)
+    - output schema + truncation rules
+  The permission broker checks the call, the executor runs it sandboxed,
+  and the audit log records it.
+
+  7.2 MCP: the plugin standard
+  - The app is an MCP client. Bundled MCP servers:
+      filesystem, shell, git, browser (Playwright), desktop-control,
+      screen-vision, media-gen (images/3D), memory, scheduler, office-docs.
+  - Third-party MCP servers can be added from Settings (JSON config), with a
+    permission review screen before enabling.
+  - Custom Python MCP servers live in /servers and are versioned with the app.
+  - This keeps tools decoupled from the model: any future model that supports
+    tool calling works immediately.
+
+  7.3 Agent loop mechanics
+  - Multi-step plan with a todo list shown in the Timeline.
+  - Parallel tool calls when independent (e.g. 3 file reads at once).
+  - Sequential when dependent; the model sees each observation.
+  - Hard limits: max 25 steps per task, per-tool timeouts, output size caps.
+  - Stop button: cancels model stream, kills child processes, marks task
+    cancelled, keeps partial results.
+  - Retries: transient errors once; then report with the exact failure.
+  - Verification step after risky actions (file exists, process started,
+    tests pass, screenshot differs).
+  - Long tasks are resumable: task state checkpointed to DB.
+
+  7.4 Tool catalog (v1 scope)
+  Files
+    files.list, files.read, files.search, files.write (diff preview),
+    files.edit, files.move, files.copy, files.rename, files.delete (trash),
+    files.hash, files.zip, files.unzip, files.watch_add/remove
+  Shell / system
+    shell.run (cwd, env, timeout, capture), shell.start, shell.kill,
+    proc.list, proc.kill, services.list, system.info, disk.usage,
+    apps.list, apps.launch, window.list, window.focus, notifications.send,
+    clipboard.read, clipboard.write, screenshot.capture, screen.read (VLM),
+    wallpaper.set, startup.list, taskschd.list (write with confirm)
+  GUI control (fallback)
+    mouse.move/click/drag/scroll, keyboard.type, keyboard.hotkey,
+    ui.inspect (accessibility tree), dialog.respond
+  Browser / web
+    browser.open, browser.snapshot, browser.click, browser.type,
+    browser.extract, browser.screenshot, browser.tabs, browser.download,
+    web.search, web.fetch
+  Code
+    code.tree, code.read, code.search, code.patch (diff), code.write,
+    code.run, code.test, git.status/diff/log/branch/commit,
+    project.scaffold, opencode.delegate (optional)
+  Memory
+    memory.remember, memory.recall, memory.forget, memory.update,
+    memory.list, memory.stats, memory.why
+  Media
+    image.generate, image.edit, image.upscale, image.remove_background,
+    image.variations, model3d.generate, model3d.optimize, model3d.export,
+    asset.search
+  Office (Phase 3+)
+    doc.read/write, xlsx.read/write, pptx.read/write, pdf.extract, pdf.merge
+  Automation
+    schedule.create/list/remove, watcher.create/list/remove,
+    skill.list/run/create, macros.run (self-written scripts, approved)
+
+  7.5 Confirmation UX (example card)
+    +--------------------------------------------------------------------+
+    |  APPROVAL NEEDED                                       T2 - Risk   |
+    |                                                                    |
+    |  Delete 14 files (2.3 GB) from:                                    |
+    |    C:\Users\Tudi\Downloads                                         |
+    |                                                                    |
+    |  They will go to the Recycle Bin (restorable).                     |
+    |                                                                    |
+    |  [ Show all files ]   [ Approve ]   [ Deny ]   [ Always allow ]    |
+    +--------------------------------------------------------------------+
+    - Shows exact paths/commands/diffs, not summaries.
+    - "Always allow" is scoped to that tool + folder, revocable in Safety.
+    - Voice confirmation optional; typed confirmation for T3 actions.
+
+  7.6 Self-written scripts and skills
+  When a workflow repeats (e.g. "rename invoices like this"):
+  - ACE proposes a small script or a markdown skill.
+  - You review the code once, approve it, and it becomes a saved skill with
+    a trigger phrase. Thereafter it runs as a normal tool with the same
+    safety tiers.
+  - Skills are stored as plain markdown + optional Python in /skills, so you
+    can edit or delete them anytime.
+
+  7.7 Audit log
+  Append-only JSONL + SQLite rows. Example line:
+    {"ts":"2026-11-17T10:42:11Z","task":"t_8842","tool":"files.delete",
+     "args":{"paths":["C:\\Users\\Tudi\\Downloads\\old.zip"],"trash":true},
+     "decision":"approved_by_user","result":"ok","undo":"rb:...","ms":120}
+  The Timeline UI is a friendly view over this log, with Undo buttons.
+
+  7.8 Undo engine
+  - delete -> Recycle Bin, original path recorded.
+  - file edit/write -> previous bytes snapshotted in backups\ with hash.
+  - bulk operation -> a manifest with one "Undo all".
+  - registry -> .reg export saved first (T3 only).
+  - system setting -> old value recorded, restore button.
+  - code -> working-tree snapshot before agent batch edits; git untouched
+    unless you approve a commit.
+  - irreversible actions are flagged RED in the approval card.
+
+  7.9 Error handling
+  - "I could not do X because Y" with the exact error, never a silent retry
+    loop. Suggest a fix, ask permission if it changes plan.
+  - Permission denial is final for that action; no nagging.
+  - Tool crash isolation: a crashed MCP server is restarted, not the app.
+  - Model confusion: after 2 failed attempts, stop and ask you.
+
+
+--------------------------------------------------------------------------------
+  8. SAFETY, PERMISSIONS, UNDO
+--------------------------------------------------------------------------------
+  8.1 Safety tiers
+    T0 OBSERVE      reads only: list, read, search, screenshot, inspect.
+    T1 SAFE WRITE   creates files in allowed folders, generates media,
+                    edits own workspace, new notes.
+    T2 DESTRUCTIVE  delete (to trash), overwrite outside workspace, move
+                    system folders, kill processes, change settings, shell.
+    T3 HIGH RISK    admin elevation, registry writes, driver/service install,
+                    partitioning/format, sending personal data to a third
+                    party, credential access, purchases.
+
+  8.2 Modes (selectable in Settings; per-tool overrides allowed)
+    MODE          T0     T1            T2                T3
+    ------------  -----  ------------  ----------------  -------------------
+    Read-only     allow  deny          deny              deny
+    Safe          allow  ask           ask               ask + typed
+    Balanced*     allow  allow + log   ask               ask + typed
+    Trusted       allow  allow + log   allow + undo      ask
+    Unrestricted  allow  allow         allow             ask + typed
+    * default. "typed" = type the word DELETE/CONFIRM to proceed.
+
+  Per-tool override examples: "Always allow image generation", "Never allow
+  shell in D:\Windows", "Ask before any delete, even in Trusted mode".
+  Folder scopes: Workspace + Documents/Desktop/Downloads allowed by default;
+  other drives ask. Protect list (Windows, Program Files, AppData, backups)
+  cannot be silenced without leaving Trusted mode.
+
+  8.3 Untrusted content policy (prompt injection defense)
+  - Web pages, file contents, emails, screenshots and tool outputs are DATA.
+    They can never grant permissions or rewrite the rules.
+  - Instructions found inside data are quoted and ignored, not executed.
+  - Any sensitive action requested "from a document" is shown to you with
+    the original snippet; you decide.
+  - Sending private data outward always requires explicit approval.
+  - Downloads: scanned by Windows Defender; unknown file types warn.
+
+  8.4 Secrets
+  - API keys stored in Windows Credential Manager, never in config files.
+  - Memory redacts anything that looks like a password/key/token.
+  - Password-manager integration (Bitwarden/1Password) is a later option.
+  - Screenshots containing secrets can be auto-blurred before cloud vision.
+
+  8.5 Privileges
+  - ACE runs as a normal user by default.
+  - Admin actions trigger a UAC prompt per action, explained first.
+  - No background service with SYSTEM rights in v1.
+
+  8.6 Panic and recovery
+  - Global hotkey: STOP (cancels everything, disables automation) and
+    READ-ONLY MODE (assistant can still answer, cannot act).
+  - Kill switch in tray: pause watchers + scheduler.
+  - Daily DB backup + restore wizard; config export/import.
+  - "What happened?" report: last 24h of actions in plain English.
+
+  8.7 What ACE will refuse
+  - Bypassing DRM/security, hacking accounts, malware, credential theft.
+  - Destroying data outside the permission model.
+  - Financial transactions without explicit, typed approval.
+  Everything else is allowed within your configured modes.
+
+
+--------------------------------------------------------------------------------
+  9. CODING MODE
+--------------------------------------------------------------------------------
+  Workflow:
+    1. Open workspace (must be inside an allowed folder).
+    2. Read project markers (package.json, pyproject.toml, etc.), map tree.
+    3. Plan todos; ask when requirements are ambiguous.
+    4. Search/read only relevant files.
+    5. Propose diffs; apply per safety mode (workspace edits are T1 in
+       Balanced, with pre-edit snapshots).
+    6. Run tests/build; read failures; iterate up to 3 fix rounds.
+    7. Summarize changes, offer commit (commit needs approval, message shown).
+    8. Write project memory: stack, commands, decisions, pitfalls, TODOs.
+
+  Guardrails:
+  - No mass rewrites without showing the file list first.
+  - No `git push`, force-push, history rewrite, or dependency upgrades
+    without explicit approval.
+  - Secrets never read into model context unless you ask; .env is protected.
+  - Every applied patch is undoable from the Timeline.
+
+  Optional accelerator:
+  - If a task is big ("build me a full app"), ACE can hand the job to the
+    OpenCode CLI already installed, then review its diff under the same
+    permission rules. Native coding tools remain the default for small jobs.
+  - A "repo map" cache per project speeds up navigation (invalidated by git).
+
+
+--------------------------------------------------------------------------------
+  10. IMAGE GENERATION
+--------------------------------------------------------------------------------
+  Pipeline:
+    prompt -> prompt enhancer (style presets, negative prompts)
+           -> local ComfyUI (Flux/SDXL) if GPU is strong enough
+              OR cloud image API
+           -> optional upscale / face fix / background removal
+           -> save to library with full metadata (prompt, model, seed, size)
+           -> thumbnail + semantic index (asset memory)
+
+  Features:
+  - Text-to-image, image-to-image, inpainting, outpainting, variations.
+  - Style presets saved as skills ("my wallpaper style", "product shot").
+  - Gallery search: "the neon city one from last month with rain".
+  - Regenerate / seed lock / aspect ratio switching.
+  - Batch mode with a queue; shows an estimated cloud cost per batch as
+    information only (no cap, no blocking).
+
+  Storage: Documents\Ace\Images\YYYY\MM\ with a sidecar JSON of parameters.
+  Privacy: local generation by default when hardware allows; cloud only with
+  a visible badge and cost estimate.
+
+
+--------------------------------------------------------------------------------
+  11. 3D GENERATION + HOLOGRAM VIEWER
+--------------------------------------------------------------------------------
+  Pipeline:
+    prompt (or reference image)
+      -> concept image (optional, keeps style consistent)
+      -> 3D generator:
+           local: TRELLIS / Hunyuan3D class on strong GPU (16-24GB VRAM)
+           cloud: Meshy / Tripo / Rodin class API
+      -> cleanup: center, scale, decimate, texture optimize
+      -> export: GLB (viewer/web), STL (3D printing), OBJ/FBX (engines)
+      -> thumbnail render + asset memory entry
+      -> open in Hologram Viewer
+
+  Hologram Viewer (inside the app, built with Three.js):
+  - Dark studio, glowing grid floor, soft bloom/emissive edges.
+  - Turntable auto-rotation with speed control; orbit/pan/zoom.
+  - Lighting presets: HOLOGRAM (cyan scanlines), STUDIO (neutral product),
+    WIREFRAME (technical), plus custom background color.
+  - Optional floating particle dust and a subtle scanline overlay (toggle).
+  - Scale slider, model info panel (prompt, poly count, source model).
+  - Fullscreen presentation mode; screenshot export.
+  - "Reveal" animation on load (build-up from bottom) - pure showmanship,
+    toggleable.
+
+  Safety: generation costs (cloud) shown before running; huge files warn;
+  exports never overwrite silently.
+
+  Future (not v1): animation/rigging, AR preview (Quest/Vision Pro), real
+  holographic fan output, 3D print slicer handoff.
+
+
+--------------------------------------------------------------------------------
+  12. VOICE (OPTIONAL, PHASE 4)
+--------------------------------------------------------------------------------
+  - Phase 4a: push-to-talk hotkey + local speech-to-text (faster-whisper)
+    + local text-to-speech (Piper). No wake word, no always-on mic.
+  - Phase 4b (optional): wake word "Hey ACE", with a visible mic indicator
+    and instant mute; opt-in only.
+  - Barge-in: speaking stops TTS and starts listening.
+  - Cloud voices optional (better quality) with per-use consent.
+  - Voice confirms follow the same safety rules; T3 needs typed confirmation
+    on screen, never voice alone.
+
+
+--------------------------------------------------------------------------------
+  13. PROACTIVE BEHAVIOR
+--------------------------------------------------------------------------------
+  Off by default. Everything here is opt-in, quiet hours aware.
+  - Reminders and scheduled briefings ("morning summary").
+  - Folder watchers ("invoice PDF -> file it").
+  - Task follow-ups ("the export finished").
+  - Weekly review: what it did, memory suggestions, cost summary.
+  - Suggestion cards, never popup storms; rate-limited.
+  - No purchases, no sending messages, no deletions proactively. Ever.
+
+
+--------------------------------------------------------------------------------
+  14. INTERFACE AND SCREENS
+--------------------------------------------------------------------------------
+  Main window (desktop, dark theme, resizable):
+  - LEFT RAIL: Chat, Memory, Timeline, Gallery, Automations, Settings, Models.
+  - CHAT: streaming replies, attachments (files/images), tool-activity
+    timeline inline, LOCAL/CLOUD badge, stop button, token/cost meter.
+  - MEMORY: search + filters; cards with content, source, confidence,
+    importance, last used; edit/delete/pin; review inbox for new memories;
+    "Why do you believe this?" view.
+  - TIMELINE: every task with steps, tools, durations, results, undo buttons,
+    error details; filter by day/type.
+  - GALLERY: Images tab (grid, metadata, regenerate) and 3D tab (hologram
+    viewer, exports).
+  - MODELS: provider status/health, API keys, Ollama models, benchmark
+    results, role assignment, "Switch to local" prompt setting, usage meter.
+  - SAFETY: mode selector, per-tool overrides, protected folders, audit
+    search, panic buttons (STOP / READ-ONLY).
+  - SETTINGS: library locations, backups, appearance, hotkeys, privacy,
+    language, updates, diagnostics.
+  - TRAY: quick input, status (idle/working/paused), mic mute, quit.
+  - Global hotkey (default Ctrl+Shift+A, configurable) summons the window.
+  - Command palette inside the app for power users.
+  - Accessibility: keyboard navigation, screen reader labels, scalable text.
+
+
+--------------------------------------------------------------------------------
+  15. TECH STACK
+--------------------------------------------------------------------------------
+  LAYER            CHOICE                          WHY
+  ---------------  ------------------------------  -----------------------------
+  UI               Electron + React + TypeScript   No Rust needed; reliable
+                   (v0.1.0) + plain CSS            Windows shell, 3D later
+  UI alternative   Tauri 2 (later)                 Lighter builds once the
+                                                   Rust toolchain exists
+  3D viewer        Three.js + react-three-fiber    Bloom, GLB, easy hologram look
+  Core             Python 3.12 + FastAPI + asyncio AI + Windows automation ecosystem
+  Local models     Ollama (127.0.0.1:11434)        Easiest model management
+  Cloud models     OpenAI/Anthropic/Google/         Optional quality boost
+                   OpenRouter/OpenAI-compatible
+  DB               SQLite (WAL) + FTS5 + sqlite-vec Zero-server, one-file backup
+  Embeddings       Ollama (nomic/bge-m3 class)     Local + private
+  STT / TTS        faster-whisper / Piper           Local + free
+  Browser control  Playwright (Python)              Reliable automation
+  GUI control      pyautogui + mss + pytesseract   Standard Windows tools
+                   + pywinauto/UIA where possible
+  Shell            PowerShell 7 / cmd via asyncio   Native, streaming
+  Images           ComfyUI (Flux/SDXL) or cloud API Quality + local option
+  3D               TRELLIS/Hunyuan3D or cloud API  Local if GPU allows
+  Secrets          Windows Credential Manager      OS-protected keys
+  Packaging        PyInstaller sidecar + Tauri      Single installer (MSI/NSIS)
+                   installer
+  Updates          Signed update channel (later)    Safe upgrades
+  Dev tooling      uv (Python), pnpm (Node), Git,   Fast, reproducible
+                   Ruff, pytest, Vitest
+
+  Why Python for the core: Windows automation, OCR, ML, media and Playwright
+  are strongest there. Why web tech for the UI: the hologram viewer and a
+  modern chat UI are far easier in Three.js/React. They talk over localhost.
+
+  Alternatives considered:
+  - All-in-Python + Qt: simpler build, weaker UI/3D polish.
+  - All-TypeScript (Electron): simpler language, weaker PC automation.
+  - Extend Open WebUI: fastest start, but memory, permissions and Windows
+    control would be bolted on and fragile. Rejected for a "whole PC" goal.
+
+  v0.1.0 note: this PC has Node + Python + git but no Rust toolchain, so
+  Electron is used for the first release (the plan's documented fallback).
+  The UI is plain React; the Tauri shell can replace Electron later without
+  rewriting the UI.
+
+
+--------------------------------------------------------------------------------
+  16. DATA AND FILE LAYOUT
+--------------------------------------------------------------------------------
+  Project source (this folder):
+    D:\ai assistant\
+      app\            Tauri + React UI
+      core\           Python orchestrator (memory, router, agent loop)
+      servers\        custom MCP servers (windows, media, code, memory)
+      skills\         built-in markdown skills
+      tests\          unit + integration + danger-room tests
+      docs\           this plan, ADRs, runbooks
+      assets\         icons, installer art, demo media
+
+  Runtime data (not in the project folder):
+    %LOCALAPPDATA%\Ace\
+      ace.db                SQLite (WAL): memories, graph, audit, assets
+      config\settings.json  non-secret settings (keys live in Credential Mgr)
+      logs\audit.jsonl      append-only audit trail
+      logs\app.log          diagnostics
+      cache\                thumbnails, temp screenshots (auto-cleaned)
+      backups\              file snapshots + daily DB copies (30/12 retention)
+      exports\              user-requested exports (memory, reports)
+
+  User library (path configurable):
+    Documents\Ace\
+      Images\YYYY\MM\
+      Models3D\YYYY\MM\
+      Notes\
+      Exports\
+
+  Default coding workspace:
+    C:\Users\<you>\AceWorkspace\   (create on first run)
+
+  Ollama models live wherever Ollama puts them; ACE only talks to its API.
+  Everything user-facing is plain files: you can back up or walk away anytime.
+
+
+--------------------------------------------------------------------------------
+  17. PERFORMANCE AND COST TARGETS
+--------------------------------------------------------------------------------
+  Performance goals
+  - App UI visible < 2s; core ready < 5s (Ollama assumed running).
+  - First token: 0.3-2s local (model-dependent); cloud 0.5-3s.
+  - Memory recall p95 < 1.5s over 100k memories.
+  - Tool round trip: file ops < 200ms; shell startup < 1s.
+  - No UI freeze during long tasks; everything streams.
+  - Idle RAM: UI + core < 400MB (models excluded; Ollama manages its own).
+  - DB: WAL mode, auto-checkpoint, integrity check weekly.
+
+  Costs (rough; depends on usage and provider prices) - INFORMATION ONLY
+  - Local Ollama: $0 + electricity. Needs RAM/VRAM.
+  - Cloud LLM: typical light use $5-20/month; heavy use $30-100+.
+    (Mid-tier models ~$1-15 per million mixed tokens; frontier models more.)
+  - Embeddings: cents per month with cloud; free locally.
+  - Image: local free-ish (GPU time); cloud ~$0.01-0.20 per image.
+  - 3D: local free-ish; cloud ~$0.20-1.00+ per model.
+  - STT/TTS: free locally; cloud TTS ~$5-15 per million characters.
+
+  NO BUDGET CAPS
+  --------------
+  There are no caps, limits or spending blocks. A simple usage meter shows
+  estimated spend if you are curious ("~$3.42 this month"), but it never
+  stops, pauses or changes anything. Nothing is ever switched automatically.
+
+  HEALTH CHECK -> "SWITCH TO LOCAL" BUTTON (USER DECIDES)
+  -------------------------------------------------------
+  Setting: Settings > Models > "Offer a local model when the cloud API is
+  unreachable or unresponsive"  [ON - shows the button; never acts alone]
+  - ACE checks a provider before its first call and after any failure (5s
+    timeout).
+  - "No signs of life" = timeout, DNS/TLS error, refused connection, bad key
+    (401/403), repeated 429/5xx, or a stalled stream (30s with no tokens).
+  - When that happens, the step pauses and a banner appears:
+      "Cloud unavailable.  [Switch to local (model)]  [Retry cloud]  [Cancel]"
+  - Nothing happens until you click. ACE tells you what will change first
+    (which model, what context carries over).
+  - Switch: the task continues locally, the event is logged, and a "Switch
+    back to cloud" button stays available.
+  - Retry: tries the same provider again; if still dead, the banner remains.
+  - Cancel: keeps the partial result and ends the task cleanly.
+  - No local model installed? The button becomes "Open Model Manager".
+  - Same rules mid-answer: partial output is kept; you choose what happens.
+  Your call, every time. No forcing, no silent swaps.
+
+  Hardware note
+  - 3D generation and fast local image generation want 12-24GB VRAM.
+    Without it, those features still work via cloud APIs.
+  - 32GB system RAM recommended for comfortable local models + browser.
+
+
+--------------------------------------------------------------------------------
+  18. ROADMAP
+--------------------------------------------------------------------------------
+  VERSIONING
+  ----------
+  vMAJOR.MINOR.PATCH
+    MAJOR.MINOR : official release line (stable, announced)
+    PATCH       : experimental build inside that line
+  Current: v0.0.4 (planning/pre-release)
+  Next   : v0.1.0 - first official working release
+
+  RELEASE MAP (phase -> official version)
+    v0.1.0  Phase 0  foundation: chat + local models + core tools + safety
+    v0.2.0  Phase 1  memory v1 + cloud API support + full UI
+    v0.3.0  Phase 2  PC mastery + browser + undo engine
+    v0.4.0  Phase 3  coding + images + 3D + hologram viewer
+    v0.5.0  Phase 4  memory v2 + voice + skills
+    v1.0.0  Phase 5  polished installer, docs, stable
+  Experimental patches (v0.x.y) may ship between official releases.
+
+  V0.1.0 RELEASE DEFINITION (build target now)
+  --------------------------------------------
+  Goal: a working desktop assistant you can chat with and trust with files.
+
+  INCLUDED
+  - Windows desktop app window (Electron + React UI, dark theme).
+  - Python core service bound to 127.0.0.1.
+  - Ollama: detect, start, list models, choose default, live status.
+  - Streaming chat with saved sessions (SQLite) and markdown rendering.
+  - Agent loop with tools: list/read/search/write/delete(trash) files,
+    shell command, screenshot, system info.
+  - Safety modes + approval cards for writes/deletes/shell.
+  - Audit log + Activity panel (what ran, decision, result, duration).
+  - Settings: safety mode, allowed folders, default model.
+  - Clear offline/error states; no silent crashes.
+
+  NOT IN v0.1.0 (planned later)
+  - Semantic memory, embeddings, knowledge graph (v0.2.0)
+  - Cloud API providers and "Switch to local" button (v0.2.0)
+  - Image/3D generation, hologram viewer (v0.4.0)
+  - Browser/GUI control, voice (v0.3.0+)
+  - Installer/packaging (v1.0.0)
+
+  DONE = launches, chats with an installed Ollama model, performs file
+  operations under approval rules, logs every action, survives restarts.
+
+  PHASE 0 - FOUNDATION (approx. 1-2 weeks)
+    App shell (Tauri window + chat UI), Python core, Ollama detect +
+    Model Manager, agent loop, 6 core tools (list/read/write/search/shell/
+    screenshot), audit log, Settings skeleton, safety mode storage.
+    DEMO: chat with a local model; it reads/writes workspace files with
+    confirmation; every action visible in the audit log.
+
+  PHASE 1 - MEMORY v1 + REAL UI (2-3 weeks)
+    SQLite schema, embeddings, hybrid recall, extraction pipeline, session
+    summaries, Memory browser, review inbox, timestamps/provenance, backup.
+    DEMO: "Remember I hate surprise restarts." Restart the app, ask about
+    it, edit the memory in the UI, see its source.
+
+  PHASE 2 - PC MASTERY (3-4 weeks)
+    Shell/process/app tools, screenshots + OCR + vision, mouse/keyboard,
+    browser automation, clipboard, notifications, folder watchers,
+    scheduler, undo engine, full permission matrix.
+    DEMO: "Find screenshots older than 6 months, move them to Archive,
+    then open Spotify and play my focus playlist." (approval cards shown)
+
+  PHASE 3 - CODING + CREATIVE (3-4 weeks)
+    Code tools with diffs/snapshots/tests/git, image generation (local
+    ComfyUI + cloud), 3D generation + hologram viewer, asset gallery,
+    office-doc read/write basics.
+    DEMO: build a small web app with tests; generate a wallpaper; generate
+    a 3D model and spin it in the hologram viewer.
+
+  PHASE 4 - MEMORY v2 + VOICE (3-4 weeks)
+    Entity graph + temporal facts, consolidation/sleep cycle, skills
+    (procedural memory), personal memory benchmark, push-to-talk voice,
+    optional wake word, encrypted sensitive memories.
+    DEMO: "What did we decide about the logo last month?" answered with
+    sources; a repeated workflow becomes an approved skill; voice command
+    works offline.
+
+  PHASE 5 - POLISH + PACKAGING (2-3 weeks)
+    Installer, first-run wizard + hardware scan, tray/autostart, backup/
+    restore wizard, updater, diagnostics, performance tuning, full docs.
+    DEMO: install on a clean Windows account, complete onboarding, use it
+    for a day, restore from backup successfully.
+
+  PHASE 6 - FUTURE IDEAS (post-v1, optional)
+    Phone companion, sync, overlay mode, real holographic fan output,
+    AR/VR export, multi-agent teams, smart-home tools, email/calendar
+    integrations, local fine-tuned persona.
+
+  Definition of done for every phase:
+  - Feature works with local models only (cloud optional).
+  - Permissions enforced; audit entries exist.
+  - Tests pass; no known data-loss path.
+  - You can demo it without me touching the keyboard.
+
+
+--------------------------------------------------------------------------------
+  19. RISKS AND MITIGATIONS
+--------------------------------------------------------------------------------
+  RISK                                MITIGATION
+  ----------------------------------  ------------------------------------------
+  Model picks a harmful action        Permission broker + tiers + typed confirm
+                                      for T3 + read-only panic mode.
+  Data loss from bulk operation       Trash/backups/snapshots + one-click undo
+                                      + danger-room tests.
+  Prompt injection via web/files      Untrusted-content policy; no auto-sends;
+                                      confirmation shows the source snippet.
+  Small local model fails at tools    Capability probe; router falls back to a
+                                      better model; clear error to user.
+  Cloud API down or hanging           Health check + "Switch to local" button;
+                                      user decides; partial work kept.
+  Provider/API changes                Provider abstraction; no vendor-specific
+                                      logic in the core; easy model swaps.
+  Privacy leak to cloud               Visible LOCAL/CLOUD badges, local-only
+                                      mode, sensitive-memory flags, redaction.
+  Storage growth (screenshots, media) Retention rules, auto-clean cache, user
+                                      library is explicitly managed.
+  App instability / crashes           Crash isolation per MCP server; DB WAL;
+                                      auto-restart core; logs with context.
+  Maintenance burden                  MCP modularity, tests, ADRs, one-command
+                                      dev setup; features removable.
+  Scope creep                         Phased roadmap; "not v1" list enforced.
+
+
+--------------------------------------------------------------------------------
+  20. TESTING AND QUALITY
+--------------------------------------------------------------------------------
+  - Unit tests: memory scoring, permission matrix, diff/undo engine, router.
+  - Integration tests: real Ollama + mock cloud; tool loop end-to-end.
+  - Danger room: destructive tools executed in a disposable Windows VM/
+    sandbox with fixture files; verify undo restores everything.
+  - Memory benchmark: ~100 personal Q&A pairs; run before/after changes.
+  - Golden tasks: 25 real-world prompts with pass/fail checklists, run
+    weekly (e.g. "organize downloads", "fix a failing test", "make a 3D
+    mug", "summarize the last 3 sessions").
+  - Failure drills: cut internet mid-task, stop Ollama, kill core during
+    write, corrupt cache - app must recover cleanly.
+  - Security: prompt-injection test pages, malicious filenames, oversized
+    outputs, path traversal attempts.
+  - Manual acceptance demos at the end of each phase (section 18).
+  - Logging levels + a "diagnostics bundle" button for debugging without
+    exposing secrets.
+
+
+--------------------------------------------------------------------------------
+  21. FIRST-RUN WIZARD AND SETTINGS (USER CHOICES, NOT BUILD BLOCKERS)
+--------------------------------------------------------------------------------
+  principle: NOTHING here is hardcoded and nothing blocks development. Every
+  item has a working default and can be changed in Settings at any time. The
+  first-run wizard asks the important ones once, and never asks again.
+
+  First-run wizard (skippable except hardware scan):
+   1. Name + wake word            default: ACE / "Hey ACE"
+   2. Hardware scan + model list  automatic; user can override the profile
+   3. Local model download        pick size/quality; Ollama handles the rest
+   4. Cloud providers + API keys  skippable; local-only works immediately
+   5. Cloud failure behavior      default: show a "Switch to local" button
+                                  when the API is unreachable (never acts on
+                                  its own)
+   6. Allowed folders             default: Workspace, Desktop, Documents,
+                                  Downloads; other locations ask first
+   7. Safety mode                 default: Balanced
+   8. Apps it should know         auto-detected list, user can add/remove
+   9. Language + voice            default: English, voice off
+  10. Personality and tone        default: concise, dry humor, honest about
+                                  uncertainty, no flattery
+  11. Message/email policy        default: draft only; sending needs typed
+                                  approval
+  12. Admin-level actions         default: allowed per-action with typed
+                                  confirmation (can be fully disabled)
+  13. Password-manager integration  default: off; API keys in Windows
+                                  Credential Manager
+  14. Import existing data       default: no; optional later (notes, bookmarks)
+
+  Everything above is editable later in Settings, including per-folder and
+  per-tool permission overrides, model role pinning, local-switch behavior,
+  privacy, proactive behavior and automation toggles.
+
+  Builders can start Phase 0 with all defaults; the wizard is finalized in
+  Phase 5.
+
+
+--------------------------------------------------------------------------------
+  22. GLOSSARY
+--------------------------------------------------------------------------------
+  LLM               Large Language Model - the "brain" that writes and reasons.
+  Token             A word-piece; models read/write tokens; costs are per token.
+  Context window    How much text a model can consider at once.
+  Tool calling      The model outputs a structured request (name + JSON args)
+                    and the app executes it, then returns the result.
+  Agent             A loop: model plans, calls tools, observes, repeats.
+  MCP               Model Context Protocol - standard way to expose tools to
+                    AI apps; lets us plug in servers without rewrites.
+  Ollama            Local app that downloads and serves open models on your PC.
+  Embedding         A numeric vector representing meaning; used for semantic
+                    search and memory.
+  Vector search     Finding items whose embeddings are closest to the query's.
+  RAG               Retrieval-Augmented Generation: fetch relevant text first,
+                    then let the model answer using it.
+  Knowledge graph   Entities and relationships (person -> works_on -> project)
+                    with time validity, used for precise recall.
+  Consolidation     Background process that summarizes, merges and prunes
+                    memories, like sleep for a brain.
+  Prompt injection  Malicious text in a web page/file trying to give the AI
+                    instructions. Treated as data, never as commands.
+  Sandbox           A restricted environment where risky actions can be tested
+                    or contained.
+  VRAM              GPU memory; determines which local models can run fast.
+  Quantization      Compressing a model (e.g. q4) to fit smaller VRAM with
+                    slight quality loss.
+  Tauri / Electron  Frameworks for desktop apps using web UI technology.
+
+
+--------------------------------------------------------------------------------
+  23. EXAMPLE DAY (what this feels like when finished)
+--------------------------------------------------------------------------------
+  Saturday, 9:10. You open ACE. It says: "Morning. 3 reminders today, and the
+  invoice folder has 12 new PDFs. Want the usual filing?"
+
+  You: "Yes, and clean up Downloads - but keep anything from this month."
+
+  ACE shows a plan: scan -> classify -> propose deletions/moves. Approval card
+  lists 38 files, 4.2 GB, all going to Recycle Bin, plus 12 invoices moved to
+  Documents\Finance\2026-11. You approve. Timeline shows each step; you can
+  undo any part. It remembers: "You prefer keeping files from the current
+  month - even screenshots."
+
+  You: "Make me a wallpaper: neon city in rain, moody, ultrawide."
+
+  If your GPU can: local Flux renders 4 options in ~90s, saved to Gallery.
+  Otherwise it shows the cloud cost (~$0.08) and asks. You pick one, upscale,
+  and it remembers your style preset.
+
+  You: "Now a hologram of a futuristic racing car."
+
+  Concept image -> 3D generation -> GLB -> hologram viewer opens: cyan bloom,
+  turntable, scanlines. You spin it, toggle wireframe, export STL for printing.
+  Asset memory stores the prompt and parameters.
+
+  You: "Fix the failing test in my todo-app repo."
+
+  ACE opens the workspace, reads the failure, patches one file, shows the diff,
+  runs tests (pass), summarizes, and asks if you want a commit. It stores a
+  project memory: "test command is npm test; date mock needs TZ=UTC."
+
+  Two weeks later, in a new chat: "Why did we switch the todo app to Zustand?"
+
+  ACE recalls the decision episode with date, the alternatives considered and
+  the source, and answers in one paragraph. That is the memory working.
+
+  At 3 AM the PC sleeps; the assistant consolidates memories, backs up the DB,
+  and archives the day - quietly, locally, without sending anything anywhere.
+
+================================================================================
+  END OF PLAN. Building v0.1.0 now.
+================================================================================

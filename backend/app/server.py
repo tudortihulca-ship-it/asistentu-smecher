@@ -1,0 +1,244 @@
+"""FastAPI server for the ACE desktop app (localhost only)."""
+import asyncio
+from contextlib import asynccontextmanager
+from typing import Any
+
+from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from . import audit, config, db, ollama, trace
+from . import settings as settings_mod
+from .agent import Agent
+from .permissions import ApprovalManager
+
+approvals = ApprovalManager()
+tasks: dict[str, asyncio.Task] = {}
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.active: set[WebSocket] = set()
+
+    async def connect(self, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.active.add(websocket)
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        self.active.discard(websocket)
+
+    async def broadcast(self, payload: dict[str, Any]) -> None:
+        dead: list[WebSocket] = []
+        for websocket in list(self.active):
+            try:
+                await websocket.send_json(payload)
+            except Exception:
+                dead.append(websocket)
+        for websocket in dead:
+            self.disconnect(websocket)
+
+
+connections = ConnectionManager()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    config.ensure_dirs()
+    db.init_db()
+    trace.reset()
+    trace.info(f"ACE backend {config.APP_VERSION} started")
+    yield
+    for task in list(tasks.values()):
+        task.cancel()
+
+
+app = FastAPI(title="ACE", version=config.APP_VERSION, lifespan=lifespan)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def token_guard(request, call_next):
+    if request.method == "OPTIONS" or request.url.path == "/health":
+        return await call_next(request)
+    if config.TOKEN and request.headers.get("x-ace-token") != config.TOKEN:
+        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    return await call_next(request)
+
+
+@app.get("/health")
+async def health() -> dict[str, Any]:
+    return {"ok": True, "version": config.APP_VERSION}
+
+
+@app.get("/api/status")
+async def status() -> dict[str, Any]:
+    return {
+        "version": config.APP_VERSION,
+        "ollama": await ollama.status(),
+        "settings": settings_mod.get_settings(),
+        "paths": {
+            "workspace": str(config.WORKSPACE_DIR),
+            "data": str(config.DATA_DIR),
+        },
+        "pending_approvals": approvals.pending_count(),
+    }
+
+
+@app.get("/api/settings")
+async def get_settings() -> dict[str, Any]:
+    return settings_mod.get_settings()
+
+
+@app.patch("/api/settings")
+async def patch_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return settings_mod.update_settings(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ------------------------------------------------------------------ sessions
+@app.get("/api/sessions")
+async def get_sessions() -> list[dict[str, Any]]:
+    return db.list_sessions()
+
+
+@app.post("/api/sessions")
+async def new_session(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+    title = "New chat"
+    if payload and payload.get("title"):
+        title = str(payload["title"])[:120]
+    return db.create_session(title)
+
+
+@app.delete("/api/sessions/{session_id}")
+async def remove_session(session_id: str) -> dict[str, Any]:
+    if not db.get_session(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.delete_session(session_id)
+    task = tasks.pop(session_id, None)
+    if task and not task.done():
+        task.cancel()
+    return {"ok": True}
+
+
+@app.get("/api/sessions/{session_id}/messages")
+async def get_session_messages(session_id: str) -> list[dict[str, Any]]:
+    if not db.get_session(session_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    messages = db.get_messages(session_id)
+    for message in messages:
+        if message.get("meta"):
+            try:
+                import json
+
+                message["meta"] = json.loads(message["meta"])
+            except Exception:
+                pass
+    return messages
+
+
+# ------------------------------------------------------------------ models
+@app.get("/api/models")
+async def get_models() -> dict[str, Any]:
+    return await ollama.status()
+
+
+@app.post("/api/ollama/start")
+async def start_ollama() -> dict[str, Any]:
+    return await ollama.start_server()
+
+
+@app.get("/api/audit")
+async def get_audit(limit: int = Query(default=200, ge=1, le=1000)) -> list[dict[str, Any]]:
+    return audit.recent(limit)
+
+
+# ------------------------------------------------------------------ approvals
+@app.post("/api/approvals/{approval_id}")
+async def resolve_approval(
+    approval_id: str, payload: dict[str, Any] = Body(...)
+) -> dict[str, Any]:
+    decision = str(payload.get("decision") or "deny")
+    if not approvals.resolve(approval_id, decision):
+        raise HTTPException(status_code=404, detail="Approval not found or already resolved")
+    return {"ok": True, "decision": "approve" if decision == "approve" else "deny"}
+
+
+@app.post("/api/chat/stop")
+async def stop_chat(payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+    session_id = str((payload or {}).get("session_id") or "")
+    task = tasks.get(session_id)
+    if task and not task.done():
+        task.cancel()
+        return {"ok": True, "stopped": session_id}
+    return {"ok": False, "error": "No active task for that session"}
+
+
+# ------------------------------------------------------------------ websocket
+@app.websocket("/ws")
+async def websocket_endpoint(websocket: WebSocket, token: str = Query(default="")):
+    if config.TOKEN and token != config.TOKEN:
+        await websocket.close(code=4401)
+        return
+
+    await connections.connect(websocket)
+    try:
+        while True:
+            payload = await websocket.receive_json()
+            message_type = payload.get("type")
+
+            if message_type == "chat":
+                session_id = str(payload.get("session_id") or "")
+                content = str(payload.get("content") or "").strip()
+                if not session_id or not content:
+                    await websocket.send_json(
+                        {"type": "error", "error": "session_id and content are required."}
+                    )
+                    continue
+                existing = tasks.get(session_id)
+                if existing and not existing.done():
+                    await websocket.send_json(
+                        {
+                            "type": "error",
+                            "session_id": session_id,
+                            "error": "This chat is already working. Stop it or wait.",
+                        }
+                    )
+                    continue
+                agent = Agent(connections.broadcast, approvals)
+                task = asyncio.create_task(
+                    agent.run(session_id, str(payload.get("model") or ""), content)
+                )
+                tasks[session_id] = task
+
+                def _cleanup(finished: asyncio.Task, sid: str = session_id) -> None:
+                    if tasks.get(sid) is finished:
+                        tasks.pop(sid, None)
+
+                task.add_done_callback(_cleanup)
+
+            elif message_type == "stop":
+                session_id = str(payload.get("session_id") or "")
+                task = tasks.get(session_id)
+                if task and not task.done():
+                    task.cancel()
+                else:
+                    await websocket.send_json(
+                        {"type": "error", "session_id": session_id, "error": "Nothing to stop."}
+                    )
+            else:
+                await websocket.send_json(
+                    {"type": "error", "error": f"Unknown message type: {message_type}"}
+                )
+    except WebSocketDisconnect:
+        connections.disconnect(websocket)
+    except Exception:
+        connections.disconnect(websocket)

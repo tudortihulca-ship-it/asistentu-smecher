@@ -1,12 +1,24 @@
 """Shared configuration and paths for the ACE backend."""
 import os
+import sys
 from pathlib import Path
 
 APP_VERSION = "0.1.0"
+FROZEN = bool(getattr(sys, "frozen", False))
 
-ROOT = Path(__file__).resolve().parents[2]
-DATA_DIR = Path(os.environ.get("ACE_DATA_DIR", str(ROOT / "data"))).resolve()
-WORKSPACE_DIR = Path(os.environ.get("ACE_WORKSPACE_DIR", str(ROOT / "workspace"))).resolve()
+if FROZEN:
+    # Bundled ace-backend.exe: keep runtime files outside the read-only app folder.
+    ROOT = Path(sys.executable).resolve().parent
+    _local_app = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    _default_data = _local_app / "ACE" / "data"
+    _default_workspace = Path.home() / "Documents" / "ACE Workspace"
+else:
+    ROOT = Path(__file__).resolve().parents[2]
+    _default_data = ROOT / "data"
+    _default_workspace = ROOT / "workspace"
+
+DATA_DIR = Path(os.environ.get("ACE_DATA_DIR", str(_default_data))).resolve()
+WORKSPACE_DIR = Path(os.environ.get("ACE_WORKSPACE_DIR", str(_default_workspace))).resolve()
 DB_PATH = DATA_DIR / "ace.db"
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
 LOG_DIR = DATA_DIR / "logs"

@@ -7,35 +7,47 @@ const crypto = require("crypto");
 const { spawn, spawnSync } = require("child_process");
 
 const ROOT = path.join(__dirname, "..");
+const IS_PACKAGED = app.isPackaged;
 const UI_INDEX = path.join(ROOT, "ui", "dist", "index.html");
 const TOKEN = crypto.randomBytes(32).toString("hex");
-const TRACE_PATH = path.join(ROOT, "data", "logs", "ai-trace.log");
-const CONSOLE_SCRIPT = path.join(ROOT, "data", "logs", "ai-console.ps1");
-const CONSOLE_PID_PATH = path.join(ROOT, "data", "logs", "ai-console.pid");
 
-const AI_CONSOLE_SCRIPT = `param(
-    [Parameter(Mandatory = $true)][string]$TracePath,
+const LOCAL_APP_DATA =
+  process.env.LOCALAPPDATA ||
+  path.join(process.env.USERPROFILE || ROOT, "AppData", "Local");
+const DATA_DIR = IS_PACKAGED
+  ? path.join(LOCAL_APP_DATA, "ACE", "data")
+  : path.join(ROOT, "data");
+const LOG_DIR = path.join(DATA_DIR, "logs");
+const TRACE_PATH = path.join(LOG_DIR, "ai-trace.log");
+const APP_LOG_PATH = path.join(LOG_DIR, "app.log");
+const CONSOLE_SCRIPT = path.join(LOG_DIR, "ace-console.ps1");
+const AI_CONSOLE_PID_PATH = path.join(LOG_DIR, "ai-console.pid");
+const APP_CONSOLE_PID_PATH = path.join(LOG_DIR, "app-console.pid");
+
+const CONSOLE_SCRIPT_CONTENT = `param(
+    [Parameter(Mandatory = $true)][string]$Title,
+    [Parameter(Mandatory = $true)][string]$LogPath,
     [Parameter(Mandatory = $true)][int]$WatchPid,
     [Parameter(Mandatory = $true)][string]$PidFile
 )
 
 $ErrorActionPreference = 'SilentlyContinue'
-$Host.UI.RawUI.WindowTitle = 'ACE - AI Console'
+$Host.UI.RawUI.WindowTitle = $Title
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 [System.IO.File]::WriteAllText($PidFile, [string]$PID)
 
 Write-Host '==============================================================' -ForegroundColor DarkCyan
-Write-Host '  ACE AI console' -ForegroundColor Cyan
-Write-Host '  Model requests, streamed tokens, tool calls and timings' -ForegroundColor DarkGray
-Write-Host '  Closes automatically when ACE exits.' -ForegroundColor DarkGray
+Write-Host "  $Title" -ForegroundColor Cyan
+Write-Host "  $LogPath" -ForegroundColor DarkGray
+Write-Host '  Live log - closes automatically when ACE exits.' -ForegroundColor DarkGray
 Write-Host '==============================================================' -ForegroundColor DarkCyan
 Write-Host ''
 
 $position = 0
 while (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue) {
-    if (Test-Path -LiteralPath $TracePath) {
+    if (Test-Path -LiteralPath $LogPath) {
         try {
-            $stream = [System.IO.File]::Open($TracePath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+            $stream = [System.IO.File]::Open($LogPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
             $reader = $null
             try {
                 if ($stream.Length -lt $position) { $position = 0 }
@@ -58,7 +70,7 @@ while (Get-Process -Id $WatchPid -ErrorAction SilentlyContinue) {
 }
 
 Write-Host ''
-Write-Host 'ACE closed - AI console exiting.' -ForegroundColor DarkGray
+Write-Host 'ACE closed - console exiting.' -ForegroundColor DarkGray
 Start-Sleep -Milliseconds 400
 `;
 
@@ -66,8 +78,29 @@ let mainWindow = null;
 let backendProcess = null;
 let backendReady = false;
 let backendStopped = false;
-let aiConsoleStopped = false;
 let port = 8765;
+const stoppedConsoles = new Set();
+
+function log(message) {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, "0");
+  const stamp =
+    `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
+    `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  const line = `[${stamp}] ${message}`;
+  console.log(line);
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    fs.appendFileSync(APP_LOG_PATH, line + "\n", "utf8");
+  } catch {
+    /* logging must never crash the app */
+  }
+}
+
+function workspaceDir() {
+  if (!IS_PACKAGED) return path.join(ROOT, "workspace");
+  return path.join(app.getPath("documents"), "ACE Workspace");
+}
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
@@ -133,65 +166,82 @@ function waitForHealth(timeoutMs = 20000) {
   });
 }
 
-function prepareTrace() {
-  fs.mkdirSync(path.dirname(TRACE_PATH), { recursive: true });
+function prepareRuntime() {
+  fs.mkdirSync(LOG_DIR, { recursive: true });
   fs.writeFileSync(TRACE_PATH, "", "utf8");
-  try {
-    fs.unlinkSync(CONSOLE_PID_PATH);
-  } catch {
-    /* no stale pid file */
+  fs.writeFileSync(APP_LOG_PATH, "", "utf8");
+  for (const pidPath of [AI_CONSOLE_PID_PATH, APP_CONSOLE_PID_PATH]) {
+    try {
+      fs.unlinkSync(pidPath);
+    } catch {
+      /* no stale pid file */
+    }
   }
 }
 
-function openAiConsole() {
-  if (
-    process.platform !== "win32" ||
-    process.env.ACE_NO_AI_CONSOLE === "1" ||
-    process.env.ACE_SMOKE === "1"
-  ) {
-    return;
-  }
+function consolePidPath(kind) {
+  return kind === "app" ? APP_CONSOLE_PID_PATH : AI_CONSOLE_PID_PATH;
+}
+
+function openConsole(kind) {
+  if (process.platform !== "win32" || process.env.ACE_SMOKE === "1") return;
+  // In development the terminal running `npm start` is the app console.
+  if (kind === "app" && !IS_PACKAGED) return;
+  const disabledVar = kind === "app" ? "ACE_NO_APP_CONSOLE" : "ACE_NO_AI_CONSOLE";
+  if (process.env[disabledVar] === "1") return;
+
+  const title = kind === "app" ? "ACE - App Console" : "ACE - AI Console";
+  const logPath = kind === "app" ? APP_LOG_PATH : TRACE_PATH;
+  const pidPath = consolePidPath(kind);
   try {
-    fs.mkdirSync(path.dirname(CONSOLE_SCRIPT), { recursive: true });
-    fs.writeFileSync(CONSOLE_SCRIPT, AI_CONSOLE_SCRIPT, "utf8");
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    fs.writeFileSync(CONSOLE_SCRIPT, CONSOLE_SCRIPT_CONTENT, "utf8");
+    try {
+      fs.unlinkSync(pidPath);
+    } catch {
+      /* no stale pid file */
+    }
     const child = spawn(
       "cmd.exe",
       [
         "/c",
         "start",
-        "ACE AI Console",
+        title,
         "powershell.exe",
         "-NoProfile",
         "-ExecutionPolicy",
         "Bypass",
         "-File",
         CONSOLE_SCRIPT,
-        "-TracePath",
-        TRACE_PATH,
+        "-Title",
+        title,
+        "-LogPath",
+        logPath,
         "-WatchPid",
         String(process.pid),
         "-PidFile",
-        CONSOLE_PID_PATH,
+        pidPath,
       ],
       { detached: true, stdio: "ignore", windowsHide: false }
     );
     child.on("error", (error) => {
-      console.error("[app] Could not open the AI console:", error.message);
+      log(`[app] Could not open ${title}: ${error.message}`);
     });
     child.unref();
-    console.log("[app] AI console opened");
+    log(`[app] ${title} opened`);
   } catch (error) {
-    console.error("[app] Could not open the AI console:", error);
+    log(`[app] Could not open ${title}: ${error}`);
   }
 }
 
-function stopAiConsole() {
-  if (aiConsoleStopped) return;
-  aiConsoleStopped = true;
+function stopConsole(kind) {
+  if (stoppedConsoles.has(kind)) return;
+  stoppedConsoles.add(kind);
   if (process.platform !== "win32") return;
+  const pidPath = consolePidPath(kind);
   try {
-    if (!fs.existsSync(CONSOLE_PID_PATH)) return;
-    const pid = Number.parseInt(fs.readFileSync(CONSOLE_PID_PATH, "utf8").trim(), 10);
+    if (!fs.existsSync(pidPath)) return;
+    const pid = Number.parseInt(fs.readFileSync(pidPath, "utf8").trim(), 10);
     if (Number.isFinite(pid) && pid > 0 && pid !== process.pid) {
       spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], {
         windowsHide: true,
@@ -199,14 +249,19 @@ function stopAiConsole() {
       });
     }
   } catch (error) {
-    console.error("[app] Could not close the AI console:", error);
+    log(`[app] Could not close the ${kind} console: ${error}`);
   } finally {
     try {
-      fs.unlinkSync(CONSOLE_PID_PATH);
+      fs.unlinkSync(pidPath);
     } catch {
       /* already removed */
     }
   }
+}
+
+function stopConsoles() {
+  stopConsole("app");
+  stopConsole("ai");
 }
 
 function delay(ms) {
@@ -234,7 +289,7 @@ async function runSmokeChat() {
     if (typed === "typed") break;
     await delay(500);
   }
-  console.log(`[smoke-chat] ${typed}`);
+  log(`[smoke-chat] ${typed}`);
   if (typed !== "typed") return;
 
   await delay(400);
@@ -249,7 +304,7 @@ async function runSmokeChat() {
       return 'sent';
     })()
   `);
-  console.log(`[smoke-chat] ${clicked}`);
+  log(`[smoke-chat] ${clicked}`);
   if (clicked !== "sent") return;
 
   const deadline = Date.now() + 240000;
@@ -274,46 +329,76 @@ async function runSmokeChat() {
       })()
     `);
     if (state.error) {
-      console.log(`[smoke-chat] error: ${state.error}`);
+      log(`[smoke-chat] error: ${state.error}`);
       return;
     }
     if (state.latest) last = state.latest;
     if (!state.sending && state.latest) {
-      console.log(`[smoke-chat] reply: ${state.latest}`);
+      log(`[smoke-chat] reply: ${state.latest}`);
       return;
     }
   }
-  console.log(`[smoke-chat] timeout. last text: ${last}`);
+  log(`[smoke-chat] timeout. last text: ${last}`);
+}
+
+function backendLaunch() {
+  if (IS_PACKAGED) {
+    const exe = path.join(process.resourcesPath, "backend", "ace-backend.exe");
+    return { command: exe, args: [], cwd: path.dirname(exe) };
+  }
+  return {
+    command: pythonExe(),
+    args: ["-m", "app"],
+    cwd: path.join(ROOT, "backend"),
+  };
+}
+
+function pipeLines(stream, prefix) {
+  let buffer = "";
+  stream.on("data", (chunk) => {
+    buffer += chunk.toString();
+    let newline = buffer.indexOf("\n");
+    while (newline >= 0) {
+      const line = buffer.slice(0, newline).replace(/\r$/, "");
+      buffer = buffer.slice(newline + 1);
+      if (line.trim()) log(`${prefix} ${line}`);
+      newline = buffer.indexOf("\n");
+    }
+  });
+  stream.on("end", () => {
+    if (buffer.trim()) log(`${prefix} ${buffer.trim()}`);
+  });
 }
 
 async function startBackend() {
   port = await freePort();
+  const launch = backendLaunch();
   const env = {
     ...process.env,
     ACE_PORT: String(port),
     ACE_TOKEN: TOKEN,
+    ACE_DATA_DIR: DATA_DIR,
+    ACE_WORKSPACE_DIR: workspaceDir(),
     PYTHONUNBUFFERED: "1",
   };
-  backendProcess = spawn(pythonExe(), ["-m", "app"], {
-    cwd: path.join(ROOT, "backend"),
+  log(`[backend] starting ${launch.command}`);
+  backendProcess = spawn(launch.command, launch.args, {
+    cwd: launch.cwd,
     env,
     windowsHide: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
-  backendProcess.stdout.on("data", (chunk) => {
-    process.stdout.write(`[backend] ${chunk}`);
-  });
-  backendProcess.stderr.on("data", (chunk) => {
-    process.stderr.write(`[backend] ${chunk}`);
+  pipeLines(backendProcess.stdout, "[backend]");
+  pipeLines(backendProcess.stderr, "[backend]");
+  backendProcess.on("error", (error) => {
+    log(`[backend] spawn error: ${error.message}`);
   });
   backendProcess.on("exit", (code) => {
     backendReady = false;
-    console.log(`[backend] exited with code ${code}`);
+    log(`[backend] exited with code ${code}`);
   });
-  backendReady = await waitForHealth();
-  console.log(
-    `[backend] ${backendReady ? "ready" : "FAILED"} on 127.0.0.1:${port}`
-  );
+  backendReady = await waitForHealth(IS_PACKAGED ? 30000 : 20000);
+  log(`[backend] ${backendReady ? "ready" : "FAILED"} on 127.0.0.1:${port}`);
 }
 
 function stopBackend() {
@@ -332,7 +417,7 @@ function stopBackend() {
       process.kill(pid, "SIGTERM");
     }
   } catch (error) {
-    console.error("Could not stop backend:", error);
+    log(`Could not stop backend: ${error}`);
   }
 }
 
@@ -366,7 +451,7 @@ function createWindow() {
   });
 
   mainWindow.webContents.on("did-fail-load", (_event, code, description) => {
-    console.error(`[ui] failed to load (${code}): ${description}`);
+    log(`[ui] failed to load (${code}): ${description}`);
   });
 
   const devUrl = process.env.ACE_DEV === "1" ? "http://127.0.0.1:5173" : null;
@@ -377,7 +462,7 @@ function createWindow() {
   }
 
   mainWindow.on("closed", () => {
-    console.log("[app] window closed");
+    log("[app] window closed");
     mainWindow = null;
   });
 
@@ -389,19 +474,19 @@ function createWindow() {
           try {
             await runSmokeChat();
           } catch (error) {
-            console.error("[smoke-chat] failed:", error);
+            log(`[smoke-chat] failed: ${error}`);
           }
         }
         try {
           const image = await mainWindow.webContents.capturePage();
           const fallbackName = chatSmoke ? "ui-chat-smoke.png" : "ui-smoke.png";
           const target =
-            process.env.ACE_SMOKE_PATH || path.join(ROOT, "data", fallbackName);
+            process.env.ACE_SMOKE_PATH || path.join(DATA_DIR, fallbackName);
           fs.mkdirSync(path.dirname(target), { recursive: true });
           fs.writeFileSync(target, image.toPNG());
-          console.log(`[smoke] captured ${target}`);
+          log(`[smoke] captured ${target}`);
         } catch (error) {
-          console.error("[smoke] capture failed:", error);
+          log(`[smoke] capture failed: ${error}`);
         }
         setTimeout(() => app.quit(), 400);
       }, 4000);
@@ -413,15 +498,17 @@ ipcMain.handle("ace:config", () => ({
   port,
   token: TOKEN,
   backendReady,
-  version: "0.1.0",
+  version: app.getVersion(),
 }));
 
 app.whenReady().then(async () => {
-  console.log(`[app] ACE v0.1.0 starting (pid ${process.pid})`);
-  prepareTrace();
-  openAiConsole();
+  prepareRuntime();
+  log(`[app] ACE v${app.getVersion()} starting (pid ${process.pid}, packaged=${IS_PACKAGED})`);
+  log(`[app] data: ${DATA_DIR}`);
+  openConsole("ai");
+  openConsole("app");
   await startBackend();
-  console.log(`[app] backend ${backendReady ? "ready" : "FAILED"} on port ${port}`);
+  log(`[app] backend ${backendReady ? "ready" : "FAILED"} on port ${port}`);
   createWindow();
 
   app.on("activate", () => {
@@ -430,22 +517,22 @@ app.whenReady().then(async () => {
 });
 
 app.on("window-all-closed", () => {
-  console.log("[app] all windows closed -> quit");
-  stopAiConsole();
+  log("[app] all windows closed -> quit");
+  stopConsoles();
   stopBackend();
   process.exit(0);
 });
 
 app.on("before-quit", () => {
-  console.log("[app] before-quit -> stopping helpers");
-  stopAiConsole();
+  log("[app] before-quit -> stopping helpers");
+  stopConsoles();
   stopBackend();
 });
 
 app.on("will-quit", (event) => {
-  console.log("[app] will-quit -> hard exit");
+  log("[app] will-quit -> hard exit");
   event.preventDefault();
-  stopAiConsole();
+  stopConsoles();
   stopBackend();
   process.exit(0);
 });

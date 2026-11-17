@@ -1,0 +1,25 @@
+appId: com.ace.assistant
+productName: ACE
+asar: true
+
+directories:
+  output: release
+
+files:
+  - electron/**/*
+  - ui/dist/**/*
+  - package.json
+
+extraResources:
+  - from: build/backend-dist/ace-backend
+    to: backend
+
+win:
+  icon: packaging/icon.png
+  target:
+    - target: portable
+      arch:
+        - x64
+
+portable:
+  artifactName: ACE-${version}.exe

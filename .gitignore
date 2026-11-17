@@ -5,5 +5,7 @@ __pycache__/
 *.pyc
 data/
 workspace/
+release/
+build/
 .env
 *.log

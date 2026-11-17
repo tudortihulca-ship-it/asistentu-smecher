@@ -48,6 +48,17 @@ For development with hot reload:
 npm run dev
 ```
 
+### Checks
+
+```powershell
+npm run check:backend
+$env:ACE_SMOKE='1'; npx electron .                  # UI screenshot -> data/ui-smoke.png
+$env:ACE_SMOKE='1'; $env:ACE_SMOKE_CHAT='1'; npx electron .   # real chat round-trip
+```
+
+The chat smoke needs Ollama running with a model installed. It types a prompt,
+sends it and verifies the reply, then saves `data/ui-chat-smoke.png`.
+
 ### The two consoles
 
 ACE opens two windows when it runs:

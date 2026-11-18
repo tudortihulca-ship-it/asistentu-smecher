@@ -34,6 +34,22 @@ def is_model_question(text: str) -> bool:
     lowered = " ".join(str(text).lower().split())
     if "model" not in lowered and "llm" not in lowered:
         return False
+    advice_markers = (
+        "recommend",
+        "suggest",
+        "should i",
+        "should we",
+        "should ace",
+        "best model",
+        "model is best",
+        "choose",
+        "pick",
+        "for coding",
+        "for writing",
+        "for programming",
+    )
+    if any(marker in lowered for marker in advice_markers):
+        return False
     patterns = (
         r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(are|is|does|do)\b.*\b(you|ace|this app|this assistant|this program)\b",
         r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(you|ace)\b",

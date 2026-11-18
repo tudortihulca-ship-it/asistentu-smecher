@@ -1,6 +1,7 @@
 """The agent loop: model -> tool calls -> approvals -> results -> answer."""
 import asyncio
 import json
+import re
 import time
 import uuid
 from typing import Any, Awaitable, Callable
@@ -17,15 +18,59 @@ SYSTEM_PROMPT = f"""You are ACE, a personal AI assistant running locally on a Wi
 Rules:
 - Be concise, direct and honest. No flattery.
 - Use tools to inspect reality before making claims about files or the system.
+- For files, folders, or system state, call the matching tool even if earlier messages contain an answer; earlier results may be stale.
 - Never invent tool output, and never claim an action succeeded unless a tool result says so.
 - Read before writing. Prefer the smallest safe action.
 - Deletions go to the Recycle Bin. The app asks the user to approve risky actions.
 - Shell commands run in PowerShell. Use them only when needed, and quote paths that contain spaces.
 - If the user denies an action, stop and ask how they want to proceed.
 - The ACE workspace is {WORKSPACE_DIR}. Use it (or "/workspace") for the workspace root; relative paths resolve there. Environment variables like %USERPROFILE% are expanded.
-- For any question about which AI model you are running on or which models are installed, call the model_info tool and answer only from its result.
 - When a task is done, summarize what changed and where.
 """
+
+
+def is_model_question(text: str) -> bool:
+    """True only for questions about ACE's own model or installed models."""
+    lowered = " ".join(str(text).lower().split())
+    if "model" not in lowered and "llm" not in lowered:
+        return False
+    patterns = (
+        r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(are|is|does|do)\b.*\b(you|ace|this app|this assistant|this program)\b",
+        r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(you|ace)\b",
+        r"\b(are|is)\s+(you|ace)\b.*\b(model|llm)\b",
+        r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)\s+is\s+this\b",
+        r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(do|does)\s+(i|we)\s+have\b",
+        r"\b(what|which)\s+(ai\s+|language\s+)?(model|llm)s?\b.*\b(on this (pc|computer|machine)|locally)\b",
+        r"\b(installed|available|downloaded|pulled)\b.*\b(models?|llms?)\b",
+        r"\b(models?|llms?)\b.*\b(installed|available|downloaded|pulled)\b",
+        r"^\s*(list|show)\s+(the\s+)?(installed\s+)?(models?|llms?)\b",
+    )
+    return any(re.search(pattern, lowered) for pattern in patterns)
+
+
+def canonical_model_answer(current: str, installed: list[str]) -> str:
+    return (
+        f'ACE is running on the local Ollama model "{current}". '
+        f'Installed models: {", ".join(installed)}.'
+    )
+
+
+def ensure_model_answer(
+    user_text: str, answer: str, current: str, installed: list[str]
+) -> str:
+    """Guarantee accurate self-knowledge even when a small model drifts."""
+    if not is_model_question(user_text):
+        return answer
+    lowered = answer.lower()
+    lowered_question = user_text.lower()
+    missing_current = current.lower() not in lowered
+    asks_installed = "install" in lowered_question or "available" in lowered_question
+    missing_installed = asks_installed and not all(
+        name.lower() in lowered for name in installed
+    )
+    if missing_current or missing_installed:
+        return canonical_model_answer(current, installed)
+    return answer
 
 
 class Agent:
@@ -114,24 +159,16 @@ class Agent:
 
         history = db.get_messages(session_id, limit=60)
         runtime_note = (
-            "Runtime facts from ACE (authoritative, not model guesses):\n"
-            f'- Current model: "{requested}" (a local Ollama model).\n'
-            f"- Installed models: {', '.join(installed)}.\n"
-            "- If the user asks what model you are running on, what model ACE uses, "
-            "or which models are installed: call model_info and then answer using only "
-            "model names from its result. Never answer a model question with the "
-            "operating system, Python version, CPU, memory, disk or hardware details.\n"
+            f'Runtime facts: current model "{requested}"; '
+            f"installed models: {', '.join(installed)}.\n"
         )
-        conversation: list[dict[str, Any]] = (
-            [{"role": "system", "content": SYSTEM_PROMPT}]
-            + [
-                {"role": message["role"], "content": message["content"]}
-                for message in history
-                if message["role"] in ("user", "assistant")
-            ]
-            # Keep runtime facts late in context: small models weight recent text more.
-            + [{"role": "system", "content": runtime_note}]
-        )
+        conversation: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT + "\n\n" + runtime_note}
+        ] + [
+            {"role": message["role"], "content": message["content"]}
+            for message in history
+            if message["role"] in ("user", "assistant")
+        ]
 
         await self._emit(
             {"type": "assistant_start", "session_id": session_id, "model": requested}
@@ -305,8 +342,9 @@ class Agent:
                     "Try a smaller step or increase max steps in Settings."
                 )
 
-            if emitted and not final_text:
-                final_text = "".join(emitted)
+            final_text = ensure_model_answer(
+                user_text, final_text, requested, installed
+            )
 
             db.add_message(session_id, "assistant", final_text)
             trace.finished(final_text, steps_used, time.monotonic() - trace_started)

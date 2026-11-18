@@ -322,7 +322,7 @@ def _fs_write(path: str, content: str, overwrite: bool = False) -> dict[str, Any
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         text = content if isinstance(content, str) else str(content)
-        target.write_text(text, encoding="utf-8")
+        target.write_bytes(text.encode("utf-8"))
     except OSError as exc:
         return {"ok": False, "error": f"Cannot write file: {exc}"}
     return {

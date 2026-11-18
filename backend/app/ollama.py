@@ -10,6 +10,10 @@ import httpx
 
 from .config import OLLAMA_BASE
 
+# Local models are single-GPU: concurrent generations can mix up or stall.
+# Serialize chat calls so each request gets a clean, correct response.
+_chat_lock = asyncio.Lock()
+
 
 async def status() -> dict[str, Any]:
     try:
@@ -92,16 +96,17 @@ async def chat_stream(
     if tools:
         payload["tools"] = tools
     timeout = httpx.Timeout(connect=5.0, read=None, write=30.0, pool=5.0)
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        async with client.stream("POST", f"{OLLAMA_BASE}/api/chat", json=payload) as response:
-            if response.status_code != 200:
-                body = (await response.aread()).decode("utf-8", errors="replace")
-                raise RuntimeError(f"Ollama returned HTTP {response.status_code}: {body[:700]}")
-            async for line in response.aiter_lines():
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    yield json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+    async with _chat_lock:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream("POST", f"{OLLAMA_BASE}/api/chat", json=payload) as response:
+                if response.status_code != 200:
+                    body = (await response.aread()).decode("utf-8", errors="replace")
+                    raise RuntimeError(f"Ollama returned HTTP {response.status_code}: {body[:700]}")
+                async for line in response.aiter_lines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue

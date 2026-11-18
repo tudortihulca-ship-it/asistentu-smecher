@@ -40,6 +40,11 @@ def resolve_path(value: Optional[str], default: Optional[Path] = None) -> Path:
         return WORKSPACE_DIR.resolve()
     if normalized.lower().startswith("/workspace/"):
         return (WORKSPACE_DIR / normalized[len("/workspace/") :]).resolve()
+    # Models often drop the leading slash and write "workspace/file" for the root.
+    if normalized.lower() == "workspace":
+        return WORKSPACE_DIR.resolve()
+    if normalized.lower().startswith("workspace/"):
+        return (WORKSPACE_DIR / normalized[len("workspace/") :]).resolve()
     path = Path(expanded)
     if not path.is_absolute():
         path = WORKSPACE_DIR / path

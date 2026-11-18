@@ -23,6 +23,7 @@ Rules:
 - Shell commands run in PowerShell. Use them only when needed, and quote paths that contain spaces.
 - If the user denies an action, stop and ask how they want to proceed.
 - The ACE workspace is {WORKSPACE_DIR}. Use it (or "/workspace") for the workspace root; relative paths resolve there. Environment variables like %USERPROFILE% are expanded.
+- For any question about which AI model you are running on or which models are installed, call the model_info tool and answer only from its result.
 - When a task is done, summarize what changed and where.
 """
 
@@ -112,13 +113,25 @@ class Agent:
             db.update_session_title(session_id, title)
 
         history = db.get_messages(session_id, limit=60)
-        conversation: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT}
-        ] + [
-            {"role": message["role"], "content": message["content"]}
-            for message in history
-            if message["role"] in ("user", "assistant")
-        ]
+        runtime_note = (
+            "Runtime facts from ACE (authoritative, not model guesses):\n"
+            f'- Current model: "{requested}" (a local Ollama model).\n'
+            f"- Installed models: {', '.join(installed)}.\n"
+            "- If the user asks what model you are running on, what model ACE uses, "
+            "or which models are installed: call model_info and then answer using only "
+            "model names from its result. Never answer a model question with the "
+            "operating system, Python version, CPU, memory, disk or hardware details.\n"
+        )
+        conversation: list[dict[str, Any]] = (
+            [{"role": "system", "content": SYSTEM_PROMPT}]
+            + [
+                {"role": message["role"], "content": message["content"]}
+                for message in history
+                if message["role"] in ("user", "assistant")
+            ]
+            # Keep runtime facts late in context: small models weight recent text more.
+            + [{"role": "system", "content": runtime_note}]
+        )
 
         await self._emit(
             {"type": "assistant_start", "session_id": session_id, "model": requested}
@@ -235,7 +248,14 @@ class Agent:
                         result: dict[str, Any] = {"ok": False, "error": error_text}
                     else:
                         try:
-                            result = await tools.execute_tool(name, args)
+                            if name == "model_info":
+                                result = {
+                                    "ok": True,
+                                    "current_model": requested,
+                                    "installed_models": installed,
+                                }
+                            else:
+                                result = await tools.execute_tool(name, args)
                         except Exception as exc:
                             result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 

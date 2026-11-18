@@ -147,8 +147,25 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "model_info",
+            "description": (
+                "The AI model ACE is currently running on and the Ollama models "
+                "installed on this PC. Use this for every question about which model "
+                "you are, what model ACE uses, or which models are available. Never "
+                "use system_info for model questions."
+            ),
+            "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "system_info",
-            "description": "Basic system information: OS, Python, CPU count, memory, disk and ACE version.",
+            "description": (
+                "Hardware and OS information: operating system, Python version, CPU "
+                "count, memory, disk and ACE version. Not for questions about AI "
+                "models or which model ACE runs on; use model_info for those."
+            ),
             "parameters": {"type": "object", "properties": {}, "required": []},
         },
     },

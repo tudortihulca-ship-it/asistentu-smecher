@@ -11,6 +11,7 @@ TIERS: dict[str, str] = {
     "fs_list": "T0",
     "fs_read": "T0",
     "fs_search": "T0",
+    "model_info": "T0",
     "system_info": "T0",
     "screen_capture": "T0",
     "fs_write": "T1",

@@ -270,6 +270,8 @@ function delay(ms) {
 
 async function runSmokeChat() {
   const evaluate = (code) => mainWindow.webContents.executeJavaScript(code, true);
+  const smokePrompt =
+    process.env.ACE_SMOKE_PROMPT || "Reply with exactly: ACE is alive";
 
   let typed = "no textarea";
   for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -281,7 +283,7 @@ async function runSmokeChat() {
           window.HTMLTextAreaElement.prototype,
           'value'
         ).set;
-        setter.call(area, 'Reply with exactly: ACE is alive');
+        setter.call(area, ${JSON.stringify(smokePrompt)});
         area.dispatchEvent(new Event('input', { bubbles: true }));
         return 'typed';
       })()

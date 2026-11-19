@@ -1,5 +1,8 @@
 """FastAPI server for the ACE desktop app (localhost only)."""
 import asyncio
+import base64
+import binascii
+import json
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -7,10 +10,12 @@ from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDis
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from . import audit, config, db, ollama, trace
+from . import audit, config, connections, db, ollama, plugins, trace
 from . import settings as settings_mod
 from .agent import Agent
 from .permissions import ApprovalManager
+from .providers import register_builtins
+from .providers.base import ProviderError
 
 approvals = ApprovalManager()
 tasks: dict[str, asyncio.Task] = {}
@@ -38,15 +43,19 @@ class ConnectionManager:
             self.disconnect(websocket)
 
 
-connections = ConnectionManager()
+connections_ws = ConnectionManager()
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     config.ensure_dirs()
     db.init_db()
+    register_builtins()
+    loaded = plugins.load_enabled()
     trace.reset()
     trace.info(f"ACE backend {config.APP_VERSION} started")
+    if loaded:
+        trace.info(f"Plugins loaded: {', '.join(loaded)}")
     yield
     for task in list(tasks.values()):
         task.cancel()
@@ -88,6 +97,7 @@ async def status() -> dict[str, Any]:
             "data": str(config.DATA_DIR),
         },
         "pending_approvals": approvals.pending_count(),
+        "connections": connections.list_connections(),
     }
 
 
@@ -99,7 +109,9 @@ async def get_settings() -> dict[str, Any]:
 @app.patch("/api/settings")
 async def patch_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     try:
-        return settings_mod.update_settings(payload)
+        updated = settings_mod.update_settings(payload)
+        connections.clear_cache()
+        return updated
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -137,8 +149,6 @@ async def get_session_messages(session_id: str) -> list[dict[str, Any]]:
     for message in messages:
         if message.get("meta"):
             try:
-                import json
-
                 message["meta"] = json.loads(message["meta"])
             except Exception:
                 pass
@@ -148,12 +158,149 @@ async def get_session_messages(session_id: str) -> list[dict[str, Any]]:
 # ------------------------------------------------------------------ models
 @app.get("/api/models")
 async def get_models() -> dict[str, Any]:
+    """Legacy Ollama-shaped model list (kept for v0.1 compatibility)."""
     return await ollama.status()
 
 
+@app.get("/api/models/all")
+async def get_all_models(refresh: bool = Query(default=False)) -> dict[str, Any]:
+    return await connections.catalog(refresh=refresh)
+
+
+@app.get("/api/usage")
+async def get_usage(limit: int = Query(default=200, ge=1, le=1000)) -> dict[str, Any]:
+    return {"usage": db.recent_usage(limit)}
+
+
+@app.get("/api/usage/session/{session_id}")
+async def get_session_usage(session_id: str) -> dict[str, Any]:
+    return db.usage_for_session(session_id)
+
+
+# ------------------------------------------------------------------ connections
+@app.get("/api/presets")
+async def get_presets() -> dict[str, Any]:
+    return {"presets": connections.presets()}
+
+
+@app.get("/api/connections")
+async def get_connections() -> dict[str, Any]:
+    return {"connections": connections.list_connections()}
+
+
+@app.post("/api/connections")
+async def create_connection(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        return connections.create_connection(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/connections/{connection_id}")
+async def get_connection(connection_id: str) -> dict[str, Any]:
+    try:
+        return connections.get_connection(connection_id)
+    except ProviderError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.patch("/api/connections/{connection_id}")
+async def update_connection(
+    connection_id: str, payload: dict[str, Any] = Body(...)
+) -> dict[str, Any]:
+    try:
+        return connections.update_connection(connection_id, payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ProviderError as exc:
+        raise HTTPException(status_code=exc.status or 400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.delete("/api/connections/{connection_id}")
+async def delete_connection(connection_id: str) -> dict[str, Any]:
+    try:
+        connections.delete_connection(connection_id)
+        return {"ok": True}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except ProviderError as exc:
+        raise HTTPException(status_code=exc.status or 404, detail=str(exc))
+
+
+@app.post("/api/connections/{connection_id}/test")
+async def test_connection(connection_id: str) -> dict[str, Any]:
+    try:
+        return await connections.test_connection(connection_id)
+    except ProviderError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.get("/api/connections/{connection_id}/models")
+async def get_connection_models(
+    connection_id: str, refresh: bool = Query(default=False)
+) -> dict[str, Any]:
+    try:
+        return await connections.models_for(connection_id, refresh=refresh)
+    except ProviderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ------------------------------------------------------------------ plugins
+@app.get("/api/plugins")
+async def get_plugins() -> dict[str, Any]:
+    return plugins.list_plugins()
+
+
+@app.post("/api/plugins/install")
+async def install_plugin(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    encoded = str(payload.get("data") or "")
+    if not encoded:
+        raise HTTPException(status_code=400, detail="No plugin data was uploaded.")
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Plugin upload is not valid base64.")
+    try:
+        return plugins.install_from_bytes(raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Install failed: {exc}")
+
+
+@app.post("/api/plugins/{plugin_id}/enable")
+async def enable_plugin(plugin_id: str) -> dict[str, Any]:
+    try:
+        return plugins.enable(plugin_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/plugins/{plugin_id}/disable")
+async def disable_plugin(plugin_id: str) -> dict[str, Any]:
+    return plugins.disable(plugin_id)
+
+
+@app.delete("/api/plugins/{plugin_id}")
+async def remove_plugin(plugin_id: str) -> dict[str, Any]:
+    try:
+        return plugins.remove(plugin_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ------------------------------------------------------------------ local runtime
 @app.post("/api/ollama/start")
 async def start_ollama() -> dict[str, Any]:
-    return await ollama.start_server()
+    result = await ollama.start_server()
+    connections.clear_cache()
+    return result
 
 
 @app.get("/api/audit")
@@ -189,7 +336,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
         await websocket.close(code=4401)
         return
 
-    await connections.connect(websocket)
+    await connections_ws.connect(websocket)
     try:
         while True:
             payload = await websocket.receive_json()
@@ -213,9 +360,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
                         }
                     )
                     continue
-                agent = Agent(connections.broadcast, approvals)
+                agent = Agent(connections_ws.broadcast, approvals)
                 task = asyncio.create_task(
-                    agent.run(session_id, str(payload.get("model") or ""), content)
+                    agent.run(
+                        session_id,
+                        str(payload.get("model") or ""),
+                        content,
+                        str(payload.get("connection_id") or ""),
+                    )
                 )
                 tasks[session_id] = task
 
@@ -239,6 +391,6 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
                     {"type": "error", "error": f"Unknown message type: {message_type}"}
                 )
     except WebSocketDisconnect:
-        connections.disconnect(websocket)
+        connections_ws.disconnect(websocket)
     except Exception:
-        connections.disconnect(websocket)
+        connections_ws.disconnect(websocket)

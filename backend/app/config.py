@@ -3,7 +3,7 @@ import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 
 if FROZEN:
@@ -22,6 +22,7 @@ WORKSPACE_DIR = Path(os.environ.get("ACE_WORKSPACE_DIR", str(_default_workspace)
 DB_PATH = DATA_DIR / "ace.db"
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
 LOG_DIR = DATA_DIR / "logs"
+PLUGIN_DIR = DATA_DIR / "plugins"
 AI_TRACE_PATH = LOG_DIR / "ai-trace.log"
 
 PORT = int(os.environ.get("ACE_PORT", "8765"))
@@ -34,3 +35,4 @@ def ensure_dirs() -> None:
     WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
+    PLUGIN_DIR.mkdir(parents=True, exist_ok=True)

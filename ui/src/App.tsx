@@ -4,11 +4,13 @@ import type {
   AceEvent,
   Approval,
   AuditEntry,
+  Catalog,
   ChatMessage,
   Session,
   Settings,
   Status,
   ToolActivity,
+  UsageTotals,
   View,
 } from "./types";
 import { Sidebar } from "./components/Sidebar";
@@ -17,6 +19,7 @@ import { ChatView } from "./components/ChatView";
 import { ActivityView } from "./components/ActivityView";
 import { SettingsView } from "./components/SettingsView";
 import { ApprovalBar } from "./components/ApprovalBar";
+import { Onboarding } from "./components/Onboarding";
 
 const uid = () =>
   globalThis.crypto?.randomUUID?.() ??
@@ -24,9 +27,17 @@ const uid = () =>
 
 const deniedDecisions = ["deny", "denied", "timeout", "blocked"];
 
+const emptyUsage: UsageTotals = {
+  prompt_tokens: 0,
+  completion_tokens: 0,
+  total_tokens: 0,
+  estimated_cost: 0,
+};
+
 export default function App() {
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState<Status | null>(null);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -40,10 +51,14 @@ export default function App() {
   const [auditLoading, setAuditLoading] = useState(false);
   const [backendDown, setBackendDown] = useState(false);
   const [startingOllama, setStartingOllama] = useState(false);
+  const [usage, setUsage] = useState<UsageTotals>(emptyUsage);
+  const [fallbackNotice, setFallbackNotice] = useState("");
+  const [showOnboarding, setShowOnboarding] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectRef = useRef<number | undefined>(undefined);
   const activeIdRef = useRef<string | null>(null);
+  const noticeTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     activeIdRef.current = activeId;
@@ -66,6 +81,32 @@ export default function App() {
     } finally {
       setAuditLoading(false);
     }
+  }, []);
+
+  const refreshCatalog = useCallback(async () => {
+    try {
+      setCatalog(await api.modelsAll(false));
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const refreshApp = useCallback(async () => {
+    try {
+      const next = await api.status();
+      setStatus(next);
+    } catch (err) {
+      setError(String(err));
+    }
+    await refreshCatalog();
+  }, [refreshCatalog]);
+
+  const showFallback = useCallback((message: string) => {
+    setFallbackNotice(message);
+    if (noticeTimer.current !== undefined) {
+      window.clearTimeout(noticeTimer.current);
+    }
+    noticeTimer.current = window.setTimeout(() => setFallbackNotice(""), 9000);
   }, []);
 
   const handleEvent = useCallback(
@@ -92,10 +133,39 @@ export default function App() {
           setStreaming("");
           setLiveTools([]);
           setSending(true);
+          setFallbackNotice("");
           break;
 
         case "token":
           setStreaming((previous) => previous + event.text);
+          break;
+
+        case "fallback_switch": {
+          const from = event.from || "the current model";
+          const to = event.to || "the next model";
+          const reason = event.reason ? ` — ${event.reason}` : "";
+          showFallback(
+            event.mid_answer
+              ? `“${from}” failed mid-answer${reason}. Continuing with “${to}”.`
+              : `“${from}” failed${reason}. Switched to “${to}”.`
+          );
+          break;
+        }
+
+        case "usage":
+          if (event.session_usage) {
+            setUsage(event.session_usage);
+          } else {
+            setUsage((previous) => ({
+              prompt_tokens:
+                previous.prompt_tokens + (event.usage?.prompt_tokens || 0),
+              completion_tokens:
+                previous.completion_tokens + (event.usage?.completion_tokens || 0),
+              total_tokens:
+                previous.total_tokens + (event.usage?.total_tokens || 0),
+              estimated_cost: previous.estimated_cost + (event.cost || 0),
+            }));
+          }
           break;
 
         case "tool_call":
@@ -145,11 +215,17 @@ export default function App() {
               role: "assistant",
               content: event.message,
               created_at: new Date().toISOString(),
+              meta: {
+                connection_id: event.connection_id,
+                model: event.model,
+              },
             },
           ]);
+          if (event.usage) setUsage(event.usage);
           setStreaming("");
           setLiveTools([]);
           setSending(false);
+          setFallbackNotice("");
           void refreshSessions();
           void refreshAudit();
           break;
@@ -176,14 +252,31 @@ export default function App() {
           break;
 
         case "error":
+          if (event.partial?.trim()) {
+            setMessages((previous) => [
+              ...previous,
+              {
+                id: uid(),
+                session_id: event.session_id || activeIdRef.current || "",
+                role: "assistant",
+                content: event.partial || "",
+                created_at: new Date().toISOString(),
+                meta: {
+                  interrupted: true,
+                  error: event.code || "provider_error",
+                },
+              },
+            ]);
+          }
           setError(event.error);
           setStreaming("");
           setSending(false);
+          void refreshSessions();
           void refreshAudit();
           break;
       }
     },
-    [refreshAudit, refreshSessions]
+    [refreshAudit, refreshSessions, showFallback]
   );
 
   useEffect(() => {
@@ -206,7 +299,9 @@ export default function App() {
         }
         setSessions(list);
         setActiveId(list[0].id);
+        setShowOnboarding(!nextStatus.settings.onboarding_complete);
         setReady(true);
+        void refreshCatalog();
       } catch (err) {
         if (cancelled) return;
         setError(String(err));
@@ -219,7 +314,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshCatalog]);
 
   useEffect(() => {
     if (!ready) return;
@@ -262,11 +357,13 @@ export default function App() {
   useEffect(() => {
     if (!activeId) {
       setMessages([]);
+      setUsage(emptyUsage);
       return;
     }
     let cancelled = false;
     setStreaming("");
     setLiveTools([]);
+    setUsage(emptyUsage);
     api
       .messages(activeId)
       .then((list) => {
@@ -274,6 +371,14 @@ export default function App() {
       })
       .catch((err) => {
         if (!cancelled) setError(String(err));
+      });
+    api
+      .sessionUsage(activeId)
+      .then((totals) => {
+        if (!cancelled) setUsage(totals);
+      })
+      .catch(() => {
+        /* usage is optional */
       });
     return () => {
       cancelled = true;
@@ -298,14 +403,45 @@ export default function App() {
     if (view === "activity") void refreshAudit();
   }, [view, refreshAudit]);
 
-  const models = status?.ollama.models ?? [];
-  const configuredModel = status?.settings.default_model ?? "";
-  const smallestModel = [...models].sort(
-    (a, b) => (a.size ?? Number.MAX_SAFE_INTEGER) - (b.size ?? Number.MAX_SAFE_INTEGER)
-  )[0]?.name;
-  const currentModel = models.some((model) => model.name === configuredModel)
-    ? configuredModel
-    : smallestModel ?? "";
+  useEffect(() => {
+    return () => {
+      if (noticeTimer.current !== undefined) {
+        window.clearTimeout(noticeTimer.current);
+      }
+    };
+  }, []);
+
+  const catalogConnections = catalog?.connections ?? [];
+  const settingsConnection =
+    catalogConnections.find(
+      (connection) => connection.id === status?.settings.default_connection_id
+    ) ||
+    (!status?.settings.default_connection_id && status?.settings.default_model
+      ? catalogConnections.find((connection) =>
+          connection.models.some(
+            (model) => model.id === status?.settings.default_model
+          )
+        )
+      : undefined);
+  const selectedConnectionId = settingsConnection?.id || "";
+  const currentModel =
+    settingsConnection &&
+    status?.settings.default_model &&
+    settingsConnection.models.some(
+      (model) => model.id === status?.settings.default_model
+    )
+      ? status.settings.default_model
+      : "";
+  const hasModel = Boolean(settingsConnection && currentModel);
+  const localSelected = settingsConnection?.kind === "ollama";
+  const modelCount = catalogConnections.reduce(
+    (total, connection) => total + connection.models.length,
+    0
+  );
+  const localModels = status?.ollama.models ?? [];
+  const hasCurrentSetup = Boolean(
+    status?.settings.default_connection_id || status?.settings.default_model
+  );
 
   const saveSettings = async (patch: Partial<Settings>) => {
     const updated = await api.patchSettings(patch);
@@ -314,9 +450,12 @@ export default function App() {
     );
   };
 
-  const changeModel = async (name: string) => {
+  const changeModel = async (connectionId: string, model: string) => {
     try {
-      await saveSettings({ default_model: name });
+      await saveSettings({
+        default_connection_id: connectionId,
+        default_model: model,
+      });
     } catch (err) {
       setError(String(err));
     }
@@ -332,6 +471,7 @@ export default function App() {
       }
       const next = await api.status();
       setStatus(next);
+      await refreshCatalog();
     } catch (err) {
       setError(String(err));
     } finally {
@@ -377,6 +517,10 @@ export default function App() {
   const sendMessage = (text: string) => {
     const content = text.trim();
     if (!content || sending || !activeId) return;
+    if (!hasModel) {
+      setError("Choose a model in the header, or add a connection in Settings.");
+      return;
+    }
 
     setMessages((previous) => [
       ...previous,
@@ -404,6 +548,7 @@ export default function App() {
         type: "chat",
         session_id: activeId,
         content,
+        connection_id: selectedConnectionId,
         model: currentModel,
       })
     );
@@ -423,6 +568,28 @@ export default function App() {
     }
   };
 
+  const chooseLocal = async (model: string) => {
+    await saveSettings({
+      onboarding_complete: true,
+      default_connection_id: "ollama-local",
+      default_model: model,
+    });
+    setShowOnboarding(false);
+    setView("chat");
+    await refreshCatalog();
+  };
+
+  const chooseCloud = async () => {
+    await saveSettings({ onboarding_complete: true });
+    setShowOnboarding(false);
+    setView("settings");
+  };
+
+  const skipOnboarding = async () => {
+    await saveSettings({ onboarding_complete: true });
+    setShowOnboarding(false);
+  };
+
   if (!ready) {
     return (
       <div className="boot">
@@ -440,6 +607,7 @@ export default function App() {
         view={view}
         safetyMode={status?.settings.safety_mode ?? "balanced"}
         backendDown={backendDown}
+        version={status?.version ?? "0.2.0"}
         onSelect={(id) => {
           setActiveId(id);
           setView("chat");
@@ -453,11 +621,17 @@ export default function App() {
         <Header
           view={view}
           status={status}
+          catalog={catalog}
+          selectedConnectionId={selectedConnectionId}
           currentModel={currentModel}
+          usage={usage}
           backendDown={backendDown}
           startingOllama={startingOllama}
-          onModelChange={changeModel}
-          onStartOllama={startOllama}
+          onModelChange={(connectionId, model) =>
+            void changeModel(connectionId, model)
+          }
+          onOpenSettings={() => setView("settings")}
+          onStartOllama={() => void startOllama()}
         />
         {view === "chat" && (
           <ChatView
@@ -466,11 +640,15 @@ export default function App() {
             tools={liveTools}
             sending={sending}
             error={error}
+            hasModel={hasModel}
+            localSelected={localSelected}
             ollamaOnline={!!status?.ollama.online}
-            modelCount={models.length}
+            modelCount={modelCount}
             workspace={status?.paths.workspace ?? ""}
             startingOllama={startingOllama}
-            onStartOllama={startOllama}
+            fallbackNotice={fallbackNotice}
+            onStartOllama={() => void startOllama()}
+            onOpenSettings={() => setView("settings")}
             onSend={sendMessage}
             onStop={stopChat}
             onDismissError={() => setError("")}
@@ -486,13 +664,13 @@ export default function App() {
         {view === "settings" && status && (
           <SettingsView
             settings={status.settings}
-            models={models}
-            ollamaOnline={!!status.ollama.online}
             version={status.version}
             paths={status.paths}
+            ollamaOnline={!!status.ollama.online}
             startingOllama={startingOllama}
             onStartOllama={startOllama}
             onSave={saveSettings}
+            onRefreshApp={refreshApp}
           />
         )}
         {view === "settings" && !status && (
@@ -503,6 +681,19 @@ export default function App() {
         )}
       </div>
       <ApprovalBar approvals={approvals} onResolve={resolveApproval} />
+      {showOnboarding && status && (
+        <Onboarding
+          models={localModels}
+          ollamaOnline={!!status.ollama.online}
+          startingOllama={startingOllama}
+          error={error}
+          onStartOllama={startOllama}
+          onChooseLocal={chooseLocal}
+          onChooseCloud={chooseCloud}
+          onSkip={skipOnboarding}
+          hasCurrentSetup={hasCurrentSetup}
+        />
+      )}
     </div>
   );
 }

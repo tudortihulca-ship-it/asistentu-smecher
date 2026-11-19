@@ -1,11 +1,17 @@
 import type {
   AuditEntry,
+  Catalog,
   ChatMessage,
+  Connection,
   OllamaStatus,
+  PluginsResponse,
+  Preset,
   Session,
   Settings,
   StartOllamaResult,
   Status,
+  UsageRecord,
+  UsageTotals,
 } from "./types";
 
 export type AceConfig = {
@@ -22,7 +28,7 @@ export async function initApi(): Promise<AceConfig> {
   if (window.ace?.getConfig) {
     config = await window.ace.getConfig();
   } else {
-    config = { port: 8765, token: "", backendReady: true, version: "0.1.0" };
+    config = { port: 8765, token: "", backendReady: true, version: "0.2.0" };
   }
   return config;
 }
@@ -74,6 +80,56 @@ export const api = {
       body: JSON.stringify(patch),
     }),
   models: () => request<OllamaStatus>("/api/models"),
+  modelsAll: (refresh = false) =>
+    request<Catalog>(`/api/models/all?refresh=${refresh ? "true" : "false"}`),
+  presets: () => request<{ presets: Preset[] }>("/api/presets"),
+  connections: () => request<{ connections: Connection[] }>("/api/connections"),
+  createConnection: (payload: Record<string, unknown>) =>
+    request<Connection>("/api/connections", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateConnection: (id: string, payload: Record<string, unknown>) =>
+    request<Connection>(`/api/connections/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteConnection: (id: string) =>
+    request<{ ok: boolean }>(`/api/connections/${id}`, { method: "DELETE" }),
+  testConnection: (id: string) =>
+    request<Record<string, unknown>>(`/api/connections/${id}/test`, {
+      method: "POST",
+    }),
+  connectionModels: (id: string, refresh = false) =>
+    request<{
+      connection: Connection;
+      models: import("./types").ProviderModel[];
+    }>(`/api/connections/${id}/models?refresh=${refresh ? "true" : "false"}`),
+  plugins: () => request<PluginsResponse>("/api/plugins"),
+  installPlugin: (data: string) =>
+    request<{
+      ok: boolean;
+      plugin: import("./types").PluginInfo;
+      trust_warning: string;
+      note?: string;
+    }>("/api/plugins/install", {
+      method: "POST",
+      body: JSON.stringify({ data }),
+    }),
+  enablePlugin: (id: string) =>
+    request<import("./types").PluginInfo>(`/api/plugins/${id}/enable`, {
+      method: "POST",
+    }),
+  disablePlugin: (id: string) =>
+    request<import("./types").PluginInfo>(`/api/plugins/${id}/disable`, {
+      method: "POST",
+    }),
+  removePlugin: (id: string) =>
+    request<{ ok: boolean }>(`/api/plugins/${id}`, { method: "DELETE" }),
+  usage: (limit = 200) =>
+    request<{ usage: UsageRecord[] }>(`/api/usage?limit=${limit}`),
+  sessionUsage: (id: string) =>
+    request<UsageTotals>(`/api/usage/session/${id}`),
   startOllama: () =>
     request<StartOllamaResult>("/api/ollama/start", { method: "POST" }),
   audit: (limit = 200) =>

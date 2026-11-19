@@ -8,11 +8,15 @@ type Props = {
   tools: ToolActivity[];
   sending: boolean;
   error: string;
+  hasModel: boolean;
+  localSelected: boolean;
   ollamaOnline: boolean;
   modelCount: number;
   workspace: string;
   startingOllama: boolean;
+  fallbackNotice: string;
   onStartOllama: () => void;
+  onOpenSettings: () => void;
   onSend: (text: string) => void;
   onStop: () => void;
   onDismissError: () => void;
@@ -83,11 +87,11 @@ function ToolList({ tools }: { tools: ToolActivity[] }) {
 
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
-  const interrupted = Boolean(
-    message.meta &&
-      typeof message.meta === "object" &&
-      (message.meta as Record<string, unknown>).interrupted
-  );
+  const meta =
+    message.meta && typeof message.meta === "object"
+      ? (message.meta as Record<string, unknown>)
+      : {};
+  const interrupted = Boolean(meta.interrupted);
   return (
     <div className={`msg ${isUser ? "user" : "assistant"}`}>
       {!isUser && <div className="avatar">A</div>}
@@ -99,7 +103,8 @@ function MessageBubble({ message }: { message: ChatMessage }) {
         )}
         <div className="msg-time">
           {formatTime(message.created_at)}
-          {interrupted ? " · stopped" : ""}
+          {interrupted ? " · interrupted" : ""}
+          {meta.error ? " · failed after partial answer" : ""}
         </div>
       </div>
     </div>
@@ -108,17 +113,23 @@ function MessageBubble({ message }: { message: ChatMessage }) {
 
 function EmptyState({
   onPick,
+  hasModel,
+  localSelected,
   ollamaOnline,
   modelCount,
   startingOllama,
   onStartOllama,
+  onOpenSettings,
   workspace,
 }: {
   onPick: (text: string) => void;
+  hasModel: boolean;
+  localSelected: boolean;
   ollamaOnline: boolean;
   modelCount: number;
   startingOllama: boolean;
   onStartOllama: () => void;
+  onOpenSettings: () => void;
   workspace: string;
 }) {
   return (
@@ -130,9 +141,18 @@ function EmptyState({
         your approval for anything risky. Every action is logged.
       </p>
 
-      {!ollamaOnline && (
+      {!hasModel && (
+        <div className="empty-warning empty-warning-neutral">
+          No model is connected yet. Use a local Ollama model or add your own
+          cloud provider — both are equal choices.
+          <button className="btn btn-primary btn-small" onClick={onOpenSettings}>
+            Open Settings
+          </button>
+        </div>
+      )}
+      {hasModel && localSelected && !ollamaOnline && (
         <div className="empty-warning">
-          Ollama is not running.
+          The selected Ollama model is offline.
           <button
             className="btn btn-primary btn-small"
             onClick={onStartOllama}
@@ -142,9 +162,9 @@ function EmptyState({
           </button>
         </div>
       )}
-      {ollamaOnline && modelCount === 0 && (
+      {hasModel && localSelected && ollamaOnline && modelCount === 0 && (
         <div className="empty-warning">
-          No models installed. Run{" "}
+          No Ollama models installed. Run{" "}
           <code>ollama pull qwen2.5:1.5b</code> (light) or a larger model, then
           refresh.
         </div>
@@ -168,11 +188,15 @@ export function ChatView({
   tools,
   sending,
   error,
+  hasModel,
+  localSelected,
   ollamaOnline,
   modelCount,
   workspace,
   startingOllama,
+  fallbackNotice,
   onStartOllama,
+  onOpenSettings,
   onSend,
   onStop,
   onDismissError,
@@ -184,7 +208,7 @@ export function ChatView({
   useEffect(() => {
     const node = scrollRef.current;
     if (node) node.scrollTop = node.scrollHeight;
-  }, [messages, streaming, tools, sending]);
+  }, [messages, streaming, tools, sending, fallbackNotice]);
 
   useEffect(() => {
     const node = textareaRef.current;
@@ -195,7 +219,7 @@ export function ChatView({
 
   const submit = () => {
     const text = input.trim();
-    if (!text || sending) return;
+    if (!text || sending || !hasModel) return;
     onSend(text);
     setInput("");
   };
@@ -214,16 +238,26 @@ export function ChatView({
           </div>
         )}
 
+        {fallbackNotice && (
+          <div className="fallback-banner" role="status">
+            <span className="fallback-mark">⇄</span>
+            <span>{fallbackNotice}</span>
+          </div>
+        )}
+
         {messages.length === 0 && !live ? (
           <EmptyState
             onPick={(text) => {
               setInput(text);
               textareaRef.current?.focus();
             }}
+            hasModel={hasModel}
+            localSelected={localSelected}
             ollamaOnline={ollamaOnline}
             modelCount={modelCount}
             startingOllama={startingOllama}
             onStartOllama={onStartOllama}
+            onOpenSettings={onOpenSettings}
             workspace={workspace}
           />
         ) : (
@@ -265,7 +299,11 @@ export function ChatView({
                 submit();
               }
             }}
-            placeholder="Ask ACE to do something…"
+            placeholder={
+              hasModel
+                ? "Ask ACE to do something…"
+                : "Choose a model in the header first…"
+            }
             rows={1}
             spellCheck={false}
           />
@@ -277,7 +315,7 @@ export function ChatView({
             <button
               className="btn btn-primary"
               onClick={submit}
-              disabled={!input.trim()}
+              disabled={!input.trim() || !hasModel}
             >
               Send
             </button>

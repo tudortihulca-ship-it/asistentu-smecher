@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Iterator, Optional
 
-from .config import DATA_DIR, DB_PATH
+from .config import DATA_DIR, DB_PATH, OLLAMA_BASE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
@@ -51,6 +51,44 @@ CREATE TABLE IF NOT EXISTS memories (
     tags TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS connections (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    label TEXT NOT NULL,
+    base_url TEXT,
+    default_model TEXT,
+    config TEXT,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS plugin_state (
+    plugin_id TEXT PRIMARY KEY,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    version TEXT,
+    installed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    session_id TEXT,
+    connection_id TEXT,
+    connection_label TEXT,
+    provider TEXT,
+    model TEXT,
+    prompt_tokens INTEGER DEFAULT 0,
+    completion_tokens INTEGER DEFAULT 0,
+    total_tokens INTEGER DEFAULT 0,
+    estimated_cost REAL,
+    duration_ms INTEGER DEFAULT 0,
+    status TEXT,
+    error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_usage_session ON model_usage(session_id, ts DESC);
+CREATE INDEX IF NOT EXISTS idx_usage_ts ON model_usage(ts DESC);
 """
 
 
@@ -79,6 +117,25 @@ def init_db() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     with connection() as conn:
         conn.executescript(SCHEMA)
+        count = conn.execute("SELECT COUNT(*) AS n FROM connections").fetchone()["n"]
+        if count == 0:
+            ts = now_iso()
+            conn.execute(
+                "INSERT INTO connections "
+                "(id, kind, label, base_url, default_model, config, enabled, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "ollama-local",
+                    "ollama",
+                    "Ollama (local)",
+                    OLLAMA_BASE,
+                    "",
+                    "{}",
+                    1,
+                    ts,
+                    ts,
+                ),
+            )
 
 
 def _row(row: Optional[sqlite3.Row]) -> Optional[dict[str, Any]]:
@@ -240,3 +297,182 @@ def set_setting(key: str, value: Any) -> None:
             "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             (key, json.dumps(value, ensure_ascii=False)),
         )
+
+
+# ---------------------------------------------------------------- connections
+def list_connection_rows() -> list[dict[str, Any]]:
+    with connection() as conn:
+        rows = conn.execute("SELECT * FROM connections ORDER BY created_at ASC").fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_connection_row(connection_id: str) -> Optional[dict[str, Any]]:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM connections WHERE id = ?", (connection_id,)
+        ).fetchone()
+    return _row(row)
+
+
+def create_connection(
+    kind: str,
+    label: str,
+    base_url: str = "",
+    default_model: str = "",
+    config: Optional[dict[str, Any]] = None,
+    enabled: bool = True,
+) -> dict[str, Any]:
+    cid = new_id()
+    ts = now_iso()
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO connections "
+            "(id, kind, label, base_url, default_model, config, enabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                cid,
+                kind,
+                label,
+                base_url,
+                default_model,
+                json.dumps(config or {}, ensure_ascii=False),
+                1 if enabled else 0,
+                ts,
+                ts,
+            ),
+        )
+    return get_connection_row(cid) or {}
+
+
+def update_connection(connection_id: str, patch: dict[str, Any]) -> Optional[dict[str, Any]]:
+    current = get_connection_row(connection_id)
+    if not current:
+        return None
+    fields: list[str] = []
+    values: list[Any] = []
+    for key in ("kind", "label", "base_url", "default_model"):
+        if key in patch:
+            fields.append(f"{key} = ?")
+            values.append(str(patch[key] or ""))
+    if "config" in patch:
+        config = patch["config"] if isinstance(patch["config"], dict) else {}
+        fields.append("config = ?")
+        values.append(json.dumps(config, ensure_ascii=False))
+    if "enabled" in patch:
+        fields.append("enabled = ?")
+        values.append(1 if patch["enabled"] else 0)
+    if not fields:
+        return current
+    fields.append("updated_at = ?")
+    values.append(now_iso())
+    values.append(connection_id)
+    with connection() as conn:
+        conn.execute(
+            f"UPDATE connections SET {', '.join(fields)} WHERE id = ?", tuple(values)
+        )
+    return get_connection_row(connection_id)
+
+
+def delete_connection(connection_id: str) -> None:
+    with connection() as conn:
+        conn.execute("DELETE FROM connections WHERE id = ?", (connection_id,))
+
+
+# ---------------------------------------------------------------- plugins
+def list_plugin_states() -> list[dict[str, Any]]:
+    with connection() as conn:
+        rows = conn.execute("SELECT * FROM plugin_state ORDER BY plugin_id").fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_plugin_state(plugin_id: str) -> Optional[dict[str, Any]]:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM plugin_state WHERE plugin_id = ?", (plugin_id,)
+        ).fetchone()
+    return _row(row)
+
+
+def set_plugin_state(plugin_id: str, enabled: bool, version: str = "") -> None:
+    ts = now_iso()
+    with connection() as conn:
+        conn.execute(
+            "INSERT INTO plugin_state (plugin_id, enabled, version, installed_at) "
+            "VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(plugin_id) DO UPDATE SET enabled = excluded.enabled, "
+            "version = excluded.version",
+            (plugin_id, 1 if enabled else 0, version, ts),
+        )
+
+
+def delete_plugin_state(plugin_id: str) -> None:
+    with connection() as conn:
+        conn.execute("DELETE FROM plugin_state WHERE plugin_id = ?", (plugin_id,))
+
+
+# ---------------------------------------------------------------- usage
+def add_usage(
+    session_id: Optional[str],
+    connection_id: Optional[str],
+    connection_label: Optional[str],
+    provider: Optional[str],
+    model: Optional[str],
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    total_tokens: int = 0,
+    estimated_cost: Optional[float] = None,
+    duration_ms: int = 0,
+    status: str = "ok",
+    error: Optional[str] = None,
+) -> int:
+    with connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO model_usage "
+            "(ts, session_id, connection_id, connection_label, provider, model, "
+            "prompt_tokens, completion_tokens, total_tokens, estimated_cost, "
+            "duration_ms, status, error) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                now_iso(),
+                session_id,
+                connection_id,
+                connection_label,
+                provider,
+                model,
+                max(0, int(prompt_tokens or 0)),
+                max(0, int(completion_tokens or 0)),
+                max(0, int(total_tokens or 0)),
+                estimated_cost,
+                max(0, int(duration_ms or 0)),
+                status,
+                error,
+            ),
+        )
+        return int(cur.lastrowid)
+
+
+def usage_for_session(session_id: str) -> dict[str, Any]:
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT COALESCE(SUM(prompt_tokens),0) AS prompt_tokens, "
+            "COALESCE(SUM(completion_tokens),0) AS completion_tokens, "
+            "COALESCE(SUM(total_tokens),0) AS total_tokens, "
+            "COALESCE(SUM(estimated_cost),0) AS estimated_cost "
+            "FROM model_usage WHERE session_id = ? AND status = 'ok'",
+            (session_id,),
+        ).fetchone()
+    return dict(row) if row else {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "estimated_cost": 0,
+    }
+
+
+def recent_usage(limit: int = 200) -> list[dict[str, Any]]:
+    limit = max(1, min(int(limit), 1000))
+    with connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM model_usage ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [dict(row) for row in rows]

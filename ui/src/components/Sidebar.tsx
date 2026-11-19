@@ -6,6 +6,7 @@ type Props = {
   view: View;
   safetyMode: string;
   backendDown: boolean;
+  version: string;
   onSelect: (id: string) => void;
   onNew: () => void;
   onDelete: (id: string) => void;
@@ -18,6 +19,7 @@ export function Sidebar({
   view,
   safetyMode,
   backendDown,
+  version,
   onSelect,
   onNew,
   onDelete,
@@ -104,7 +106,7 @@ export function Sidebar({
         {backendDown ? (
           <div className="side-warning">Backend offline</div>
         ) : (
-          <div className="side-ok">Local-only · v0.1.0</div>
+          <div className="side-ok">Local + cloud · v{version}</div>
         )}
       </div>
     </aside>

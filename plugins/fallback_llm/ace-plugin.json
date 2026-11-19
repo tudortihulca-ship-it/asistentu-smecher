@@ -1,0 +1,30 @@
+{
+  "id": "fallback_llm",
+  "name": "Fallback LLM",
+  "version": "1.0.0",
+  "description": "Tries a user-defined chain of models in order and can continue a partly written answer on the next model. Never switches while a tool call or approval is in progress.",
+  "author": "ACE",
+  "api_version": 1,
+  "entry": "plugin.py",
+  "provider_kind": "fallback_llm",
+  "permissions": [
+    "provider",
+    "network",
+    "read connection labels and model lists"
+  ],
+  "presets": [
+    {
+      "id": "fallback_llm",
+      "label": "Fallback chain",
+      "kind": "fallback_llm",
+      "description": "Your own ordered list of models. If one fails, ACE can continue with the next.",
+      "base_url": "",
+      "key_url": "",
+      "docs_url": "",
+      "free_tier": true,
+      "requires_key": false,
+      "suggested_models": ["chain"],
+      "headers": {}
+    }
+  ]
+}

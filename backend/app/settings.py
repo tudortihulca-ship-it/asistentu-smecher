@@ -20,9 +20,11 @@ def default_settings() -> dict[str, Any]:
     return {
         "safety_mode": "balanced",
         "allowed_folders": folders,
+        "default_connection_id": "",
         "default_model": "",
         "max_steps": 12,
         "temperature": 0.4,
+        "onboarding_complete": False,
     }
 
 
@@ -41,6 +43,9 @@ def get_settings() -> dict[str, Any]:
         merged["temperature"] = max(0.0, min(float(merged.get("temperature", 0.4)), 1.5))
     except (TypeError, ValueError):
         merged["temperature"] = 0.4
+    merged["default_connection_id"] = str(merged.get("default_connection_id") or "").strip()
+    merged["default_model"] = str(merged.get("default_model") or "").strip()
+    merged["onboarding_complete"] = bool(merged.get("onboarding_complete"))
     return merged
 
 
@@ -64,8 +69,14 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
             if isinstance(f, str) and str(f).strip()
         ]
 
+    if "default_connection_id" in patch:
+        clean["default_connection_id"] = str(patch["default_connection_id"] or "").strip()
+
     if "default_model" in patch:
         clean["default_model"] = str(patch["default_model"] or "").strip()
+
+    if "onboarding_complete" in patch:
+        clean["onboarding_complete"] = bool(patch["onboarding_complete"])
 
     if "max_steps" in patch:
         try:

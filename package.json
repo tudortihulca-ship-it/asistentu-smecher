@@ -1,9 +1,9 @@
 {
   "name": "ace-assistant",
   "productName": "ACE",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "ACE - personal AI assistant for Windows. First working release.",
+  "description": "ACE - personal AI assistant for Windows. Local and cloud providers, secure keys, optional fallback plugin.",
   "author": "Tudi",
   "main": "electron/main.js",
   "scripts": {

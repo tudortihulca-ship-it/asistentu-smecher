@@ -18,6 +18,8 @@ try {
         --specpath 'build' `
         --paths 'backend' `
         --collect-submodules 'uvicorn' `
+        --collect-submodules 'keyring' `
+        --collect-submodules 'win32ctypes' `
         'packaging\backend_entry.py'
 
     if ($LASTEXITCODE -ne 0) {

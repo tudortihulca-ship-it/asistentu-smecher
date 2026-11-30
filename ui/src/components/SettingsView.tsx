@@ -3,12 +3,14 @@ import { api } from "../api";
 import type {
   Catalog,
   Connection,
+  ModelCost,
   PluginsResponse,
   Preset,
   Settings,
 } from "../types";
 import { ConnectionEditor } from "./ConnectionEditor";
 import { HelpTip } from "./HelpTip";
+import { ModelPicker } from "./ModelPicker";
 import { PluginsSection } from "./PluginsSection";
 
 type Props = {
@@ -39,7 +41,11 @@ const modeHelp: Record<string, string> = {
 };
 
 const safetyModes = ["safe", "balanced", "trusted", "unrestricted"];
-const SEP = "\u0000";
+const COST_LABELS: Record<ModelCost, string> = {
+  free: "Free",
+  paid: "Paid",
+  any: "Any",
+};
 
 const kindNames: Record<string, string> = {
   ollama: "Local",
@@ -90,6 +96,7 @@ export function SettingsView({
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [testing, setTesting] = useState("");
   const [testResults, setTestResults] = useState<Record<string, string>>({});
+  const [pickerOpen, setPickerOpen] = useState(false);
 
   const settingsKey = JSON.stringify(settings);
 
@@ -190,19 +197,12 @@ export function SettingsView({
   const setDefault = async (connection: Connection) => {
     setError("");
     try {
-      const first =
-        catalogMap.get(connection.id)?.models?.[0]?.id ||
-        connection.default_model ||
-        "";
       await onSave({
         default_connection_id: connection.id,
-        default_model: first,
+        default_model: "",
+        default_model_cost: "any",
       });
-      say(
-        first
-          ? `New chats will use ${connection.label} · ${first}.`
-          : `${connection.label} is the default connection. Choose a model in the header.`
-      );
+      say(`New chats will use ${connection.label} with Auto model choice.`);
     } catch (err) {
       setError(String(err));
     }
@@ -262,46 +262,22 @@ export function SettingsView({
     }
   };
 
-  const defaultValue = useMemo(() => {
-    if (!settings.default_model) return "";
-    let connectionId = settings.default_connection_id;
-    if (!connectionId && catalog) {
-      const match = catalog.connections.find((entry) =>
-        entry.models.some((model) => model.id === settings.default_model)
-      );
-      connectionId = match?.id || "";
-    }
-    return connectionId ? `${connectionId}${SEP}${settings.default_model}` : "";
-  }, [settings.default_connection_id, settings.default_model, catalog]);
-
-  const defaultOptionExists = useMemo(() => {
-    if (!defaultValue) return true;
-    const [connectionId, modelId] = defaultValue.split(SEP);
-    return Boolean(
-      catalog?.connections.some(
-        (entry) =>
-          entry.id === connectionId &&
-          entry.models.some((model) => model.id === modelId)
-      )
+  const defaultConnection = connections.find(
+    (connection) => connection.id === settings.default_connection_id
+  );
+  const defaultModel =
+    defaultConnection && catalogMap.get(defaultConnection.id)?.models.find(
+      (model) => model.id === settings.default_model
     );
-  }, [defaultValue, catalog]);
-
-  const chooseDefault = async (value: string) => {
-    setError("");
-    try {
-      if (!value) {
-        await onSave({ default_connection_id: "", default_model: "" });
-        return;
-      }
-      const [connectionId, modelId] = value.split(SEP);
-      await onSave({
-        default_connection_id: connectionId,
-        default_model: modelId,
-      });
-    } catch (err) {
-      setError(String(err));
-    }
-  };
+  const defaultSummary = defaultConnection
+    ? `${defaultConnection.label} · ${
+        defaultModel?.name || settings.default_model || "Auto"
+      }${
+        settings.default_model
+          ? ""
+          : ` (${COST_LABELS[settings.default_model_cost] || "Any"})`
+      }`
+    : "Not set — choose in the header";
 
   const fallbackPlugin = pluginsData?.plugins.find(
     (plugin) => plugin.id === "fallback_llm"
@@ -512,45 +488,45 @@ export function SettingsView({
             Default model
             <HelpTip
               label="About the default model"
-              text="Sets which connection and model new chats start with. Default: none, so you choose in the header. This never switches models on its own; only the header picker and an explicitly configured fallback chain can change the active model."
+              text="Sets which connection and model new chats start with. Auto lets ACE pick a suitable model, filtered by Free, Paid or Any. This never switches models on its own; only the picker and an explicitly configured fallback chain can change the active model."
             />
           </h3>
           <p className="panel-sub">
             Applies to new chats. The header picker always overrides it for the
             current chat.
           </p>
+          <div className="default-model-summary">
+            <strong>{defaultSummary}</strong>
+            <span>
+              {settings.default_model
+                ? "Specific model"
+                : `Auto · ${COST_LABELS[settings.default_model_cost] || "Any"}`}
+            </span>
+          </div>
         </div>
-        <select
-          className="settings-select compact wide"
-          value={defaultOptionExists ? defaultValue : ""}
-          onChange={(event) => void chooseDefault(event.target.value)}
-          disabled={!catalog || catalog.connections.length === 0}
-        >
-          <option value="">Choose per chat (no default)</option>
-          {!defaultOptionExists && settings.default_model && (
-            <option value={defaultValue}>
-              Saved: {settings.default_model}
-            </option>
+        <div className="default-model-actions">
+          <button
+            className="btn btn-ghost"
+            onClick={() => setPickerOpen(true)}
+            disabled={!catalog || catalog.connections.length === 0}
+          >
+            Choose
+          </button>
+          {settings.default_connection_id && (
+            <button
+              className="btn btn-ghost"
+              onClick={() =>
+                void onSave({
+                  default_connection_id: "",
+                  default_model: "",
+                  default_model_cost: "any",
+                })
+              }
+            >
+              Clear
+            </button>
           )}
-          {(catalog?.connections || []).map((entry) => (
-            <optgroup key={entry.id} label={`${entry.label} · ${kindName(entry.kind)}`}>
-              {entry.models.length === 0 && (
-                <option value="" disabled>
-                  No models available
-                </option>
-              )}
-              {entry.models.map((model) => (
-                <option
-                  key={`${entry.id}${SEP}${model.id}`}
-                  value={`${entry.id}${SEP}${model.id}`}
-                >
-                  {model.name || model.id}
-                  {model.free ? " · free" : ""}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        </div>
       </section>
 
       <section className="panel">
@@ -805,6 +781,27 @@ export function SettingsView({
           onClose={() => setEditor(null)}
           onSaved={refreshAfterConnectionChange}
           onToast={say}
+        />
+      )}
+
+      {pickerOpen && (
+        <ModelPicker
+          catalog={catalog}
+          selectedConnectionId={settings.default_connection_id}
+          currentModel={settings.default_model}
+          cost={settings.default_model_cost}
+          title="Default model for new chats"
+          onClose={() => setPickerOpen(false)}
+          onSelect={(connectionId, model, cost) => {
+            void onSave({
+              default_connection_id: connectionId,
+              default_model: model,
+              default_model_cost: cost,
+            }).then(() => {
+              say("Default model saved.");
+              setPickerOpen(false);
+            });
+          }}
         />
       )}
     </div>

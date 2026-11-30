@@ -1,10 +1,13 @@
 export type View = "chat" | "activity" | "settings";
 
+export type ModelCost = "free" | "paid" | "any";
+
 export type Settings = {
   safety_mode: string;
   allowed_folders: string[];
   default_connection_id: string;
   default_model: string;
+  default_model_cost: ModelCost;
   max_steps: number;
   temperature: number;
   onboarding_complete: boolean;

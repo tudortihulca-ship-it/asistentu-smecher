@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import type {
   Catalog,
@@ -70,11 +70,6 @@ export function ConnectionEditor({
   const [baseUrl, setBaseUrl] = useState(
     connection?.base_url || preset?.base_url || ""
   );
-  const [defaultModel, setDefaultModel] = useState(
-    connection?.default_model ||
-      (isFallback ? "chain" : "") ||
-      ""
-  );
   const [apiKey, setApiKey] = useState("");
   const [hasKey, setHasKey] = useState(Boolean(connection?.has_key));
   const [enabled, setEnabled] = useState(connection?.enabled ?? true);
@@ -107,18 +102,6 @@ export function ConnectionEditor({
   const [error, setError] = useState("");
 
   const requiresKey = Boolean(preset?.requires_key ?? config.requires_key ?? (kind === "openai_compat" || kind === "anthropic"));
-  const presetSuggested = useMemo(() => {
-    const raw = preset?.suggested_models ?? config.suggested_models;
-    return Array.isArray(raw) ? raw.map(String) : [];
-  }, [preset, config.suggested_models]);
-  const modelSuggestions = useMemo(() => {
-    const current = connection ? models[connection.id] || [] : [];
-    const list = [
-      ...current.map((item) => item.id),
-      ...presetSuggested,
-    ];
-    return Array.from(new Set(list.filter(Boolean)));
-  }, [connection, models, presetSuggested]);
 
   useEffect(() => {
     if (!isFallback) return;
@@ -136,7 +119,6 @@ export function ConnectionEditor({
     if (!next) return;
     setLabel(next.label);
     setBaseUrl(next.base_url || "");
-    setDefaultModel(next.kind === "fallback_llm" ? "chain" : "");
     setTestResult("");
   };
 
@@ -237,7 +219,7 @@ export function ConnectionEditor({
       if (editing) {
         payload.label = label.trim();
         if (kind !== "ollama" && !isFallback) payload.base_url = baseUrl.trim();
-        payload.default_model = defaultModel.trim();
+        if (isFallback) payload.default_model = "chain";
         payload.enabled = enabled;
         if (isFallback) {
           payload.config = {
@@ -257,7 +239,7 @@ export function ConnectionEditor({
         payload.kind = kind;
         payload.label = label.trim();
         payload.base_url = baseUrl.trim();
-        payload.default_model = defaultModel.trim() || (isFallback ? "chain" : "");
+        if (isFallback) payload.default_model = "chain";
         payload.enabled = enabled;
         if (isFallback) {
           payload.config = {
@@ -417,32 +399,6 @@ export function ConnectionEditor({
                 placeholder="https://api.example.com/v1"
                 spellCheck={false}
               />
-            </label>
-          )}
-
-          {!isFallback && (
-            <label className="field">
-              <HelpLabel
-                help={`Optional. The model used when this connection is selected and no model is chosen. Default: empty, which uses the first model the provider lists. Impacts only new chats; the header picker overrides it per selection.`}
-              >
-                Default model
-              </HelpLabel>
-              <input
-                className="text-input mono"
-                value={defaultModel}
-                onChange={(event) => setDefaultModel(event.target.value)}
-                placeholder={presetSuggested[0] || "Choose after saving"}
-                list="connection-model-suggestions"
-                spellCheck={false}
-              />
-              <datalist id="connection-model-suggestions">
-                {modelSuggestions.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
-              <span className="field-hint">
-                Optional. The picker in the header always wins.
-              </span>
             </label>
           )}
 

@@ -480,6 +480,75 @@ async def _all_model_records(
     return list(await asyncio.gather(*(load(conn) for conn in enabled)))
 
 
+def _connection_is_local(connection: Connection) -> bool:
+    return (
+        connection.kind == "ollama"
+        or "localhost" in connection.base_url
+        or "127.0.0.1" in connection.base_url
+    )
+
+
+def _model_tier(connection: Connection, model: ModelInfo) -> str:
+    """Classify a model as free or paid for the simple picker.
+
+    Free means a local model, a model the provider reports at $0, or a model
+    on a provider with a known free tier and no published per-token price.
+    """
+    if _connection_is_local(connection):
+        return "free"
+    if model.free:
+        return "free"
+    if connection.config.get("free_tier") and model.pricing is None:
+        return "free"
+    return "paid"
+
+
+def _choose_auto_model(
+    connection: Connection, models: list[ModelInfo], cost: str
+) -> ModelInfo:
+    """Pick a sensible model for Auto mode without asking the user."""
+    preference = cost if cost in settings_mod.MODEL_COSTS else "any"
+    candidates = [
+        model
+        for model in models
+        if preference == "any" or _model_tier(connection, model) == preference
+    ]
+    if not candidates:
+        if preference == "free":
+            raise ProviderError(
+                f"“{connection.label}” lists no free models. Choose Paid or Any.",
+                code="no_model",
+            )
+        if preference == "paid":
+            raise ProviderError(
+                f"“{connection.label}” lists no paid models. Choose Free or Any.",
+                code="no_model",
+            )
+        raise ProviderError(
+            f"“{connection.label}” returned no models.", code="no_models"
+        )
+
+    # Prefer the provider's own suggestions when they are still offered.
+    suggested = connection.config.get("suggested_models") or []
+    if isinstance(suggested, list):
+        for name in suggested:
+            match = _match_model(candidates, str(name))
+            if match:
+                return match
+
+    tool_capable = [model for model in candidates if model.supports_tools]
+    if tool_capable:
+        candidates = tool_capable
+
+    if _connection_is_local(connection):
+        return min(
+            candidates,
+            key=lambda model: int((model.details or {}).get("size") or 0)
+            or 10**18,
+        )
+    return candidates[0]
+
+
 def _match_model(models: list[ModelInfo], model: str) -> Optional[ModelInfo]:
     clean = (model or "").strip()
     if not clean:
@@ -499,11 +568,17 @@ def _match_model(models: list[ModelInfo], model: str) -> Optional[ModelInfo]:
 
 
 async def resolve_model(
-    connection_id: str = "", model: str = "", refresh: bool = False
+    connection_id: str = "",
+    model: str = "",
+    refresh: bool = False,
+    cost: str = "",
 ) -> Resolved:
     settings = settings_mod.get_settings()
     requested_connection = (connection_id or "").strip()
     requested_model = (model or "").strip()
+    preference = (cost or str(settings.get("default_model_cost") or "")).strip()
+    if preference not in settings_mod.MODEL_COSTS:
+        preference = "any"
 
     if requested_connection:
         connection = _get_conn(requested_connection)
@@ -522,11 +597,13 @@ async def resolve_model(
             models = await _fetch_models(connection, refresh=refresh)
         except ProviderError as exc:
             model_error = exc
-        chosen = requested_model or connection.default_model
+        chosen = requested_model
+        if not chosen and not cost:
+            chosen = connection.default_model
         match = _match_model(models, chosen) if chosen else None
         if not chosen:
             if models:
-                preferred = next((item for item in models if item.free), models[0])
+                preferred = _choose_auto_model(connection, models, preference)
                 chosen = preferred.id
                 match = preferred
             elif connection.default_model:
@@ -606,10 +683,12 @@ async def resolve_model(
     default_conn = next((conn for conn, _ in records if conn.id == default_id), None)
     if default_conn:
         models = next(models for conn, models in records if conn.id == default_conn.id)
-        chosen = default_conn.default_model or str(settings.get("default_model") or "")
+        chosen = ""
+        if not cost:
+            chosen = default_conn.default_model or str(settings.get("default_model") or "")
         match = _match_model(models, chosen)
         if not chosen and models:
-            preferred = next((item for item in models if item.free), models[0])
+            preferred = _choose_auto_model(default_conn, models, preference)
             chosen = preferred.id
             match = preferred
         if not chosen:
@@ -631,11 +710,7 @@ async def resolve_model(
     with_models = [(conn, models) for conn, models in records if models]
     if len(with_models) == 1:
         connection, models = with_models[0]
-        free_models = [item for item in models if item.free]
-        preferred = min(
-            free_models or models,
-            key=lambda item: int((item.details or {}).get("size") or 0) or 10**18,
-        )
+        preferred = _choose_auto_model(connection, models, preference)
         return Resolved(
             connection=connection,
             model=preferred.id,

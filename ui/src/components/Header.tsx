@@ -1,11 +1,14 @@
+import { useState } from "react";
 import type {
   Catalog,
   CatalogConnection,
+  ModelCost,
   ProviderModel,
   Status,
   UsageTotals,
   View,
 } from "../types";
+import { ModelPicker } from "./ModelPicker";
 
 const titles: Record<View, string> = {
   chat: "Chat",
@@ -13,7 +16,11 @@ const titles: Record<View, string> = {
   settings: "Settings",
 };
 
-const SEP = "\u0000";
+const COST_LABELS: Record<ModelCost, string> = {
+  free: "Free",
+  paid: "Paid",
+  any: "Any",
+};
 
 type Props = {
   view: View;
@@ -21,10 +28,15 @@ type Props = {
   catalog: Catalog | null;
   selectedConnectionId: string;
   currentModel: string;
+  modelCost: ModelCost;
   usage: UsageTotals;
   backendDown: boolean;
   startingOllama: boolean;
-  onModelChange: (connectionId: string, model: string) => void;
+  onModelChange: (
+    connectionId: string,
+    model: string,
+    cost: ModelCost
+  ) => void;
   onOpenSettings: () => void;
   onStartOllama: () => void;
 };
@@ -56,6 +68,7 @@ export function Header({
   catalog,
   selectedConnectionId,
   currentModel,
+  modelCost,
   usage,
   backendDown,
   startingOllama,
@@ -63,6 +76,8 @@ export function Header({
   onOpenSettings,
   onStartOllama,
 }: Props) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+
   const fallbackGroup: CatalogConnection[] =
     !catalog && status
       ? [
@@ -107,18 +122,22 @@ export function Header({
     groups.find((entry) =>
       entry.models.some((model) => model.id === currentModel)
     );
-  const selectedValue =
-    selectedEntry && currentModel
-      ? `${selectedEntry.id}${SEP}${currentModel}`
-      : "";
+  const selectedModel = selectedEntry?.models.find(
+    (model) => model.id === currentModel
+  );
   const localSelected = selectedEntry?.kind === "ollama";
   const online = localSelected
     ? Boolean(status?.ollama.online)
     : selectedEntry
     ? selectedEntry.status === "ok"
     : false;
-  const modelKnown = Boolean(selectedEntry && currentModel);
   const totalConnections = catalog?.connections.length ?? 0;
+
+  const subtitle = !selectedEntry
+    ? "Choose a provider"
+    : currentModel
+    ? selectedModel?.name || currentModel
+    : `Auto · ${COST_LABELS[modelCost]}`;
 
   return (
     <header className="topbar">
@@ -140,16 +159,9 @@ export function Header({
         )}
         <span
           className={`status-dot ${
-            modelKnown ? (online ? "online" : "offline") : "idle"
+            selectedEntry ? (online ? "online" : "offline") : "idle"
           }`}
         />
-        <span className="status-label">
-          {selectedEntry
-            ? `${selectedEntry.label}${modelKnown ? "" : " · no model"}`
-            : totalConnections > 0
-            ? "Choose a model"
-            : "No connection"}
-        </span>
         {localSelected && !online && (
           <button
             className="btn btn-ghost"
@@ -159,43 +171,28 @@ export function Header({
             {startingOllama ? "Starting…" : "Start Ollama"}
           </button>
         )}
-        <select
-          className="model-select wide"
-          value={selectedValue}
-          onChange={(event) => {
-            const value = event.target.value;
-            if (!value) {
-              onModelChange("", "");
-              return;
-            }
-            const [connectionId, ...rest] = value.split(SEP);
-            onModelChange(connectionId, rest.join(SEP));
-          }}
+        <button
+          type="button"
+          className="model-button"
+          onClick={() => setPickerOpen(true)}
           disabled={groups.length === 0}
-          title="Model and connection"
-          aria-label="Model and connection"
+          title={
+            groups.length === 0
+              ? "No models available. Open Settings to check your connection."
+              : "Choose a connection and model"
+          }
+          aria-haspopup="dialog"
         >
-          {groups.length === 0 && <option value="">No models — open Settings</option>}
-          {groups.length > 0 && selectedValue === "" && (
-            <option value="">Choose a model…</option>
-          )}
-          {groups.map((entry) => (
-            <optgroup
-              key={entry.id}
-              label={`${entry.label} · ${kindLabel(entry.kind)}`}
-            >
-              {entry.models.map((model) => (
-                <option
-                  key={`${entry.id}${SEP}${model.id}`}
-                  value={`${entry.id}${SEP}${model.id}`}
-                >
-                  {model.name || model.id}
-                  {model.free ? " · free" : ""}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+          <span className="model-button-title">
+            {selectedEntry
+              ? selectedEntry.label
+              : totalConnections > 0
+              ? "No models available"
+              : "No connection"}
+          </span>
+          <span className="model-button-sub">{subtitle}</span>
+          <span className="model-button-chevron">▾</span>
+        </button>
         <button
           className="icon-button"
           onClick={onOpenSettings}
@@ -205,6 +202,20 @@ export function Header({
           ⚙
         </button>
       </div>
+
+      {pickerOpen && (
+        <ModelPicker
+          catalog={catalog}
+          selectedConnectionId={selectedConnectionId}
+          currentModel={currentModel}
+          cost={modelCost}
+          onClose={() => setPickerOpen(false)}
+          onSelect={(connectionId, model, cost) => {
+            onModelChange(connectionId, model, cost);
+            setPickerOpen(false);
+          }}
+        />
+      )}
     </header>
   );
 }

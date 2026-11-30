@@ -6,6 +6,7 @@ import type {
   AuditEntry,
   Catalog,
   ChatMessage,
+  ModelCost,
   Session,
   Settings,
   Status,
@@ -432,7 +433,12 @@ export default function App() {
     )
       ? status.settings.default_model
       : "";
-  const hasModel = Boolean(settingsConnection && currentModel);
+  const modelCost: ModelCost =
+    status?.settings.default_model_cost || "any";
+  const hasModel = Boolean(
+    settingsConnection &&
+      (currentModel || settingsConnection.models.length > 0)
+  );
   const localSelected = settingsConnection?.kind === "ollama";
   const modelCount = catalogConnections.reduce(
     (total, connection) => total + connection.models.length,
@@ -450,11 +456,16 @@ export default function App() {
     );
   };
 
-  const changeModel = async (connectionId: string, model: string) => {
+  const changeModel = async (
+    connectionId: string,
+    model: string,
+    cost: ModelCost
+  ) => {
     try {
       await saveSettings({
         default_connection_id: connectionId,
         default_model: model,
+        default_model_cost: cost,
       });
     } catch (err) {
       setError(String(err));
@@ -550,6 +561,7 @@ export default function App() {
         content,
         connection_id: selectedConnectionId,
         model: currentModel,
+        model_cost: modelCost,
       })
     );
   };
@@ -573,6 +585,7 @@ export default function App() {
       onboarding_complete: true,
       default_connection_id: "ollama-local",
       default_model: model,
+      default_model_cost: "free",
     });
     setShowOnboarding(false);
     setView("chat");
@@ -624,11 +637,12 @@ export default function App() {
           catalog={catalog}
           selectedConnectionId={selectedConnectionId}
           currentModel={currentModel}
+          modelCost={modelCost}
           usage={usage}
           backendDown={backendDown}
           startingOllama={startingOllama}
-          onModelChange={(connectionId, model) =>
-            void changeModel(connectionId, model)
+          onModelChange={(connectionId, model, cost) =>
+            void changeModel(connectionId, model, cost)
           }
           onOpenSettings={() => setView("settings")}
           onStartOllama={() => void startOllama()}

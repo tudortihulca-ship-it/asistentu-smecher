@@ -149,6 +149,7 @@ class Agent:
         model: str,
         user_text: str,
         connection_id: str = "",
+        model_cost: str = "",
     ) -> None:
         config = settings_mod.get_settings()
         trace_started = time.monotonic()
@@ -167,7 +168,9 @@ class Agent:
         )
 
         try:
-            resolved = await connections.resolve_model(connection_id, model)
+            resolved = await connections.resolve_model(
+                connection_id, model, cost=model_cost
+            )
         except ProviderError as exc:
             await self._fail(session_id, str(exc), code=exc.code)
             return

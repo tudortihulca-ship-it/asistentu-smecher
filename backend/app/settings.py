@@ -6,6 +6,7 @@ from . import db
 from .config import WORKSPACE_DIR
 
 SAFETY_MODES = ("safe", "balanced", "trusted", "unrestricted")
+MODEL_COSTS = ("free", "paid", "any")
 SETTINGS_KEY = "app"
 
 
@@ -22,6 +23,7 @@ def default_settings() -> dict[str, Any]:
         "allowed_folders": folders,
         "default_connection_id": "",
         "default_model": "",
+        "default_model_cost": "any",
         "max_steps": 12,
         "temperature": 0.4,
         "onboarding_complete": False,
@@ -45,6 +47,8 @@ def get_settings() -> dict[str, Any]:
         merged["temperature"] = 0.4
     merged["default_connection_id"] = str(merged.get("default_connection_id") or "").strip()
     merged["default_model"] = str(merged.get("default_model") or "").strip()
+    if merged.get("default_model_cost") not in MODEL_COSTS:
+        merged["default_model_cost"] = "any"
     merged["onboarding_complete"] = bool(merged.get("onboarding_complete"))
     return merged
 
@@ -74,6 +78,14 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
 
     if "default_model" in patch:
         clean["default_model"] = str(patch["default_model"] or "").strip()
+
+    if "default_model_cost" in patch:
+        cost = str(patch["default_model_cost"] or "").strip()
+        if cost not in MODEL_COSTS:
+            raise ValueError(
+                f"Invalid default_model_cost. Choose one of: {', '.join(MODEL_COSTS)}"
+            )
+        clean["default_model_cost"] = cost
 
     if "onboarding_complete" in patch:
         clean["onboarding_complete"] = bool(patch["onboarding_complete"])

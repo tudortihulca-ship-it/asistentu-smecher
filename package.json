@@ -14,7 +14,8 @@
     "dev:ui": "vite",
     "dev": "concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env ACE_DEV=1 electron .\"",
     "backend": "cd backend && ..\\.venv\\Scripts\\python.exe -m app",
-    "check:backend": ".venv\\Scripts\\python.exe -m compileall backend\\app"
+    "check:backend": ".venv\\Scripts\\python.exe -m compileall backend\\app",
+    "test:backend": ".venv\\Scripts\\python.exe -m unittest discover -s backend\\tests -t backend -v"
   },
   "dependencies": {
     "react": "^19.3.1",

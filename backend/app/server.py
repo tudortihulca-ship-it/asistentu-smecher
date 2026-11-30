@@ -367,6 +367,7 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
                         str(payload.get("model") or ""),
                         content,
                         str(payload.get("connection_id") or ""),
+                        str(payload.get("model_cost") or ""),
                     )
                 )
                 tasks[session_id] = task

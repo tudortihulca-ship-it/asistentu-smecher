@@ -9,3 +9,8 @@ release/
 build/
 .env
 *.log
+
+# orch working files (reports and plans are worth committing; run state is not)
+orch/state.json
+orch/journal.log
+.orch-worktrees/

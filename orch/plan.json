@@ -1,0 +1,54 @@
+{
+  "goal": "Add a format_bytes(bytes) helper to backend/app/tools.py that renders a byte count as a short human-readable string (e.g. 512 -> '512 B', 1536 -> '1.5 KB', 1048576 -> '1.0 MB'), and use it in the _fs_list result so each file entry carries a human_size field alongside its existing size. Add a stdlib unittest file backend/tests/test_format_bytes.py covering the helper and the human_size field. Keep everything in the existing style and add no dependencies.",
+  "runID": "run-2026-12-04T22-44-05-754Z",
+  "createdAt": "2026-12-04T22:44:05.764Z",
+  "conventions": [
+    "Python 3.12 backend; tests are stdlib unittest, not pytest; never add a dependency or run pip install.",
+    "Run backend tests from the repo root with \"D:\\ai assistant\\.venv\\Scripts\\python.exe\" -m unittest discover -s backend\\tests -t backend.",
+    "Test files set ACE_DATA_DIR, ACE_WORKSPACE_DIR and ACE_SECRET_STORE to a temp directory before importing app code, then insert backend/ on sys.path and import `from app...`.",
+    "Python style: 4-space indent, double-quoted docstrings, type hints on new public functions; keep helpers small and pure.",
+    "Do not touch package.json, package-lock.json, backend/requirements.txt, electron/, packaging/, .venv/ or node_modules/.",
+    "Use pathlib for paths; the backend is a Windows desktop app.",
+    "A worktree contains only committed files. .venv and node_modules are gitignored and therefore ABSENT: never invoke them by a relative path. Use the absolute interpreter above."
+  ],
+  "tasks": [
+    {
+      "depends": [],
+      "id": "T-001",
+      "title": "Add format_bytes helper and human_size to fs_list entries",
+      "owns": [
+        "backend/app/tools.py"
+      ],
+      "brief": "Work only in backend/app/tools.py. Add a module-level constant `_UNITS: tuple[str, ...] = ('B', 'KB', 'MB', 'GB', 'TB', 'PB')` near the other constants (after BINARY_EXT). Add a public pure function in the helpers section immediately above `_entry` with the exact signature `def format_bytes(size: Optional[int]) -> Optional[str]:` and a double-quoted docstring showing the three examples. Behaviour: None returns None (folder entries have no size); negative counts clamp to 0; use base 1024; render unit B as an integer with no decimal ('512 B', '0 B'); render KB and larger with exactly one decimal ('1.5 KB', '1.0 MB'); if the one-decimal rounding of a value would print 1024.0 and a larger unit exists, promote to that unit and recompute (so 1048575 -> '1.0 MB', 1024 -> '1.0 KB', 1023 -> '1023 B'); cap at PB. Do not add imports or dependencies; Optional is already imported. Then change `_entry` so it computes `size = stat.st_size if path.is_file() else None` once, keeps the existing `size` key unchanged, and adds `'human_size': format_bytes(size)` immediately after `size` in the returned dict. Both the directory branch and the single-file branch of `_fs_list` go through `_entry`, so this is the only change needed to expose human_size. Do not change `_fs_list` return keys, sorting, 400-entry truncation, or error behaviour. Also update only the fs_list entry in TOOLS_SCHEMA: change the description sentence 'Returns name, type, size and modified time.' to 'Returns name, type, size, human_size and modified time.' Do not change any parameter schema, other tool descriptions, aliases, tiers, or dispatch. Keep 4-space indentation, double-quoted docstrings, and the existing type-hint style.",
+      "acceptance": [
+        "format_bytes is a public module-level function in backend/app/tools.py with signature (size: Optional[int]) -> Optional[str], pure, and no new imports or dependencies.",
+        "format_bytes(512) == '512 B', format_bytes(1536) == '1.5 KB', format_bytes(1048576) == '1.0 MB'.",
+        "format_bytes(1023) == '1023 B', format_bytes(1024) == '1.0 KB', format_bytes(1048575) == '1.0 MB', format_bytes(0) == '0 B', format_bytes(None) is None, format_bytes(-1) == '0 B'.",
+        "_entry keeps the existing size key and adds human_size computed from it; a folder entry (size None) has human_size None.",
+        "_fs_list returns human_size on every entry, including the single-file branch, and still returns total, truncated, folder-first sorting and ok=False for a missing path as before.",
+        "The fs_list schema description mentions human_size; no parameter schema or other tool definition changes."
+      ],
+      "validate": "\"D:\\ai assistant\\.venv\\Scripts\\python.exe\" -c \"import sys,tempfile,os; sys.path.insert(0,'backend'); from app.tools import format_bytes,_fs_list,TOOLS_SCHEMA; assert format_bytes(512)=='512 B'; assert format_bytes(1536)=='1.5 KB'; assert format_bytes(1048576)=='1.0 MB'; assert format_bytes(1023)=='1023 B'; assert format_bytes(1024)=='1.0 KB'; assert format_bytes(1048575)=='1.0 MB'; assert format_bytes(0)=='0 B'; assert format_bytes(None) is None; assert format_bytes(-1)=='0 B'; d=tempfile.mkdtemp(); os.mkdir(os.path.join(d,'sub')); f=open(os.path.join(d,'f.bin'),'wb'); f.write(b'x'*1536); f.close(); r=_fs_list(d); names=[x['name'] for x in r['entries']]; assert names==['sub','f.bin'], names; e={x['name']:x for x in r['entries']}; assert e['f.bin']['size']==1536 and e['f.bin']['human_size']=='1.5 KB'; assert e['sub']['size'] is None and e['sub']['human_size'] is None; assert r['total']==2 and r['truncated'] is False; assert _fs_list(os.path.join(d,'nope'))['ok'] is False; desc=next(t for t in TOOLS_SCHEMA if t['function']['name']=='fs_list')['function']['description']; assert 'human_size' in desc; print('format_bytes ok')\""
+    },
+    {
+      "depends": [
+        "T-001"
+      ],
+      "id": "T-002",
+      "title": "Add unittest coverage for format_bytes and human_size",
+      "owns": [
+        "backend/tests/test_format_bytes.py"
+      ],
+      "brief": "Create only backend/tests/test_format_bytes.py. Use stdlib unittest; do not add pytest or any dependency. Open with a short double-quoted module docstring stating that the file pins the format_bytes contract and the fs_list human_size field. Before importing app code, set ACE_DATA_DIR, ACE_WORKSPACE_DIR and ACE_SECRET_STORE to a fresh tempfile.mkdtemp() value (ACE_SECRET_STORE='memory'), exactly like backend/tests/test_tool_names.py, then insert backend/ on sys.path with `sys.path.insert(0, str(Path(__file__).resolve().parents[1]))` and import `from app import tools`. End with `if __name__ == '__main__': unittest.main()`. Write one TestCase class. Use a table-driven test with subTest that asserts: format_bytes(512)=='512 B', format_bytes(1536)=='1.5 KB', format_bytes(1048576)=='1.0 MB', format_bytes(1023)=='1023 B', format_bytes(1024)=='1.0 KB', format_bytes(1048575)=='1.0 MB', format_bytes(0)=='0 B', format_bytes(-1)=='0 B', and format_bytes(None) is None. Add a second test that uses tempfile.TemporaryDirectory(), writes a file of exactly 1536 bytes and creates a subdirectory, calls tools._fs_list(root), and asserts: every entry has a 'human_size' key; the file entry has size==1536 and human_size=='1.5 KB'; the folder entry has size None and human_size None. Use pathlib.Path and os.path only, no hard-coded Windows paths, and clean up via the context manager. Do not modify backend/app/tools.py or any other file.",
+      "acceptance": [
+        "backend/tests/test_format_bytes.py exists, imports only stdlib plus app.tools, and adds no dependency.",
+        "The file sets ACE_DATA_DIR, ACE_WORKSPACE_DIR and ACE_SECRET_STORE before importing app code and inserts backend/ on sys.path, matching the existing test preamble.",
+        "A subTest table asserts the exact strings for 512, 1536, 1048576, 1023, 1024, 1048575, 0, -1 and None.",
+        "A _fs_list test asserts a 1536-byte file has human_size '1.5 KB', a folder has human_size None, and every entry contains a human_size key.",
+        "The module ends with the unittest.main() guard and passes under the validate command."
+      ],
+      "validate": "\"D:\\ai assistant\\.venv\\Scripts\\python.exe\" -m unittest discover -s backend\\tests -t backend -p test_format_bytes.py -v"
+    }
+  ],
+  "approvedAt": "2026-12-04T22:55:58.804Z"
+}

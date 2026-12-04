@@ -35,6 +35,8 @@ BINARY_EXT = {
     ".onnx", ".pt", ".pth", ".safetensors", ".gguf",
     ".pyc", ".class", ".jar", ".woff", ".woff2", ".ttf", ".otf", ".db", ".sqlite",
 }
+# Size units for format_bytes, in base-1024 steps.
+_UNITS: tuple[str, ...] = ("B", "KB", "MB", "GB", "TB", "PB")
 
 
 # ------------------------------------------------------------------ schemas
@@ -43,7 +45,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "fs_list",
-            "description": "List files and folders at a path. Returns name, type, size and modified time. Defaults to the ACE workspace. This is the only directory-listing tool; there is no separate 'ls' or 'dir'.",
+            "description": "List files and folders at a path. Returns name, type, size, human_size and modified time. Defaults to the ACE workspace. This is the only directory-listing tool; there is no separate 'ls' or 'dir'.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -315,13 +317,42 @@ def _iso(timestamp: float) -> str:
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
 
 
+def format_bytes(size: Optional[int]) -> Optional[str]:
+    """Render a byte count as a short human-readable string.
+
+    >>> format_bytes(512)
+    '512 B'
+    >>> format_bytes(1536)
+    '1.5 KB'
+    >>> format_bytes(1048576)
+    '1.0 MB'
+    """
+    if size is None:
+        return None
+    value = float(max(int(size), 0))
+    index = 0
+    while index < len(_UNITS) - 1 and value >= 1024:
+        value /= 1024
+        index += 1
+    if index == 0:
+        return f"{int(value)} B"
+    # 1048575 bytes is 1023.999 KB, which would print as "1024.0 KB"; promote
+    # it to the next unit so a rounded size never reads as 1024.0 of a unit.
+    if round(value, 1) >= 1024 and index < len(_UNITS) - 1:
+        value /= 1024
+        index += 1
+    return f"{value:.1f} {_UNITS[index]}"
+
+
 def _entry(path: Path) -> dict[str, Any]:
     stat = path.stat()
+    size = stat.st_size if path.is_file() else None
     return {
         "name": path.name,
         "path": str(path),
         "type": "folder" if path.is_dir() else "file",
-        "size": stat.st_size if path.is_file() else None,
+        "size": size,
+        "human_size": format_bytes(size),
         "modified": _iso(stat.st_mtime),
     }
 

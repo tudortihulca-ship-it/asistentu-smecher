@@ -2,6 +2,8 @@ export type View = "chat" | "activity" | "settings";
 
 export type ModelCost = "free" | "paid" | "any";
 
+export type ImageInputMode = "auto" | "extract" | "direct";
+
 export type Settings = {
   safety_mode: string;
   allowed_folders: string[];
@@ -11,6 +13,10 @@ export type Settings = {
   max_steps: number;
   temperature: number;
   onboarding_complete: boolean;
+  image_input_mode: ImageInputMode;
+  image_extract_ocr: boolean;
+  image_direct_max_images: number;
+  image_extract_max_chars: number;
 };
 
 export type OllamaModel = {
@@ -140,6 +146,19 @@ export type Session = {
   created_at: string;
   updated_at: string;
   message_count: number;
+};
+
+export type ImageAttachment = {
+  id?: string;
+  name: string;
+  path: string;
+  mime?: string;
+  size?: number;
+  width?: number;
+  height?: number;
+  previewUrl?: string;
+  status?: "uploading" | "ready" | "error";
+  error?: string;
 };
 
 export type ChatMessage = {

@@ -124,6 +124,10 @@ class Provider(Protocol):
         self, connection: Connection, secret: Optional[str]
     ) -> dict[str, Any]: ...
 
+    async def probe_vision(
+        self, connection: Connection, secret: Optional[str], model: str
+    ) -> Optional[bool]: ...
+
 
 def estimate_tokens(text: str) -> int:
     """Rough fallback when a provider does not return token usage."""

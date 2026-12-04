@@ -289,6 +289,19 @@ button {
   letter-spacing: 0.03em;
   text-transform: capitalize;
   border: 1px solid;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.safety-chip:hover {
+  filter: brightness(1.25);
+}
+
+.auto-save-note {
+  margin: 6px 0 0;
+  font-size: 11px;
+  color: var(--muted);
+  opacity: 0.8;
 }
 
 .safety-safe {
@@ -544,6 +557,30 @@ button {
   min-height: 0;
   display: flex;
   flex-direction: column;
+  position: relative;
+}
+
+.drop-overlay {
+  position: absolute;
+  inset: 8px;
+  z-index: 40;
+  border: 2px dashed var(--accent, #6b8afd);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg, #12131a) 78%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.drop-overlay-inner {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text, #e6e8f0);
+  background: var(--panel, #1b1d27);
+  border: 1px solid var(--border, #2c3040);
+  border-radius: 8px;
+  padding: 8px 14px;
 }
 
 .chat-scroll {
@@ -936,6 +973,12 @@ button {
   border-radius: 5px;
 }
 
+.empty-warning-neutral {
+  border-color: rgba(34, 211, 238, 0.28);
+  background: rgba(34, 211, 238, 0.07);
+  color: #a5f3fc;
+}
+
 .suggestions {
   display: grid;
   gap: 8px;
@@ -1019,6 +1062,205 @@ button {
   text-align: center;
   font-size: 10.5px;
   color: var(--muted);
+}
+
+.hidden-file-input {
+  display: none;
+}
+
+.composer-attach {
+  align-self: flex-end;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #121824;
+  color: var(--text-dim);
+  font-size: 18px;
+  line-height: 1;
+}
+
+.composer-attach:hover:not(:disabled) {
+  border-color: #3a4a63;
+  color: var(--text);
+  background: #151d2a;
+}
+
+.composer-attachments {
+  max-width: 900px;
+  margin: 0 auto 8px;
+}
+
+.composer-error {
+  max-width: 900px;
+  margin: 0 auto 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(248, 113, 113, 0.3);
+  background: rgba(248, 113, 113, 0.08);
+  border-radius: 8px;
+  color: #fca5a5;
+  font-size: 11.5px;
+}
+
+.attachment-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Per-message choice: send the image to the model, or read it locally. */
+.image-mode-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.image-mode-label {
+  font-size: 10px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  margin-right: 2px;
+}
+
+.image-mode-option {
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.image-mode-option:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--line-strong, var(--line));
+}
+
+.image-mode-option.active {
+  color: #a5f3fc;
+  border-color: rgba(34, 211, 238, 0.45);
+  background: rgba(34, 211, 238, 0.1);
+}
+
+.image-mode-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 6px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: #111823;
+}
+
+.attachment-chip.uploading {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+.attachment-chip.error {
+  border-color: rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.06);
+}
+
+.attachment-thumb {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 1px solid var(--line-soft);
+  background: #0b0f16;
+  flex: none;
+}
+
+.attachment-thumb-empty {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.attachment-meta {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.attachment-name {
+  font-size: 11.5px;
+  color: var(--text);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-status {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.attachment-chip.error .attachment-status {
+  color: #fca5a5;
+}
+
+.attachment-remove {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+
+.attachment-remove:hover {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.12);
+}
+
+.msg-attachments {
+  margin-bottom: 8px;
+}
+
+.image-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-left: 6px;
+}
+
+.image-mode-direct {
+  color: #a5f3fc;
+  border-color: rgba(34, 211, 238, 0.3);
+  background: rgba(34, 211, 238, 0.08);
+}
+
+.image-mode-extract {
+  color: #c4b5fd;
+  border-color: rgba(139, 92, 246, 0.32);
+  background: rgba(139, 92, 246, 0.08);
 }
 
 /* ------------------------------------------------------------------ errors */
@@ -1201,6 +1443,13 @@ button {
   color: var(--muted);
   font-size: 12px;
   line-height: 1.55;
+}
+
+.setting-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
 }
 
 .panel-row {

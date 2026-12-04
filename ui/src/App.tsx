@@ -435,6 +435,11 @@ export default function App() {
       : "";
   const modelCost: ModelCost =
     status?.settings.default_model_cost || "any";
+  // Used to disable the per-message "Direct" option when the model cannot see.
+  const modelSupportsVision = Boolean(
+    settingsConnection?.models.find((m) => m.id === currentModel)?.supports_vision
+  );
+  const defaultImageMode = status?.settings.image_input_mode || "auto";
   const hasModel = Boolean(
     settingsConnection &&
       (currentModel || settingsConnection.models.length > 0)
@@ -525,9 +530,14 @@ export default function App() {
     }
   };
 
-  const sendMessage = (text: string) => {
+  const sendMessage = (
+    text: string,
+    attachments: import("./types").ImageAttachment[] = [],
+    imageMode = ""
+  ) => {
     const content = text.trim();
-    if (!content || sending || !activeId) return;
+    const readyAttachments = attachments.filter((a) => a.path && !a.path.startsWith("pending:"));
+    if ((!content && readyAttachments.length === 0) || sending || !activeId) return;
     if (!hasModel) {
       setError("Choose a model in the header, or add a connection in Settings.");
       return;
@@ -541,6 +551,9 @@ export default function App() {
         role: "user",
         content,
         created_at: new Date().toISOString(),
+        meta: readyAttachments.length
+          ? { attachments: readyAttachments.map(({ previewUrl, status, error, ...rest }) => rest) }
+          : undefined,
       },
     ]);
     setStreaming("");
@@ -562,6 +575,8 @@ export default function App() {
         connection_id: selectedConnectionId,
         model: currentModel,
         model_cost: modelCost,
+        attachments: readyAttachments.map(({ previewUrl, status, error, ...rest }) => rest),
+        image_mode: imageMode,
       })
     );
   };
@@ -661,6 +676,8 @@ export default function App() {
             workspace={status?.paths.workspace ?? ""}
             startingOllama={startingOllama}
             fallbackNotice={fallbackNotice}
+            modelSupportsVision={modelSupportsVision}
+            defaultImageMode={defaultImageMode}
             onStartOllama={() => void startOllama()}
             onOpenSettings={() => setView("settings")}
             onSend={sendMessage}

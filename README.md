@@ -1,16 +1,60 @@
 # ACE — Personal AI Assistant for Windows
 
-**Version 0.2.0** (local + cloud providers)
+**Version 0.2.4** (correct document reading + faster turns)
 
 A desktop assistant: Electron + React UI, Python core, safe computer tools, real
-approval prompts and a full audit trail. v0.2.0 adds first-class cloud
+approval prompts and a full audit trail. v0.2.0 added first-class cloud
 providers, Windows Credential Manager API keys, a grouped model picker, a
 user-installable fallback plugin, neutral onboarding and hover-help throughout
-Settings.
+Settings. v0.2.2 added **image input** with a local-extraction-first pipeline.
+v0.2.3 makes that pipeline trustworthy: vision models are detected correctly,
+screenshot text is no longer corrupted, and a failed vision request degrades to
+text instead of killing the answer. v0.2.4 makes document reading correct -
+two-column pages keep their reading order and small text is enlarged before OCR -
+and cuts turn time by warming the OCR engine, replacing the PowerShell screenshot
+path, and no longer stalling on invented tool names.
 
-## What works in v0.2.0
+## What works in v0.2.4
 
 - Streaming chat with saved sessions (SQLite) and a grouped model picker
+- **Image input**: attach, paste, or drag-and-drop images (PNG, JPEG, WebP, BMP,
+  GIF, HEIC/HEIF)
+  - **Documents and worksheets are read in layout order.** Two-column pages used
+    to interleave their columns, which made ACE attach one exercise's instructions
+    to another. Reading order is now rebuilt from the detected text boxes, so a
+    two-column worksheet reads the left column first, then the right.
+  - **Small text is enlarged before reading.** Below roughly 1200px the recogniser
+    glues words together ("Ecrislesverbes"), which made ACE paraphrase instead of
+    quoting. Small images are upscaled before OCR.
+  - `Extract` reads the image locally — local OCR text plus image facts — so
+    image bytes never go to the chat model. Works with every model.
+  - `Direct` sends a provider-safe copy of the image to a vision-capable model, together
+    with the locally extracted text as a cross-check, so exact numbers and codes are read
+    from text rather than retyped from sight. Use it for "what is in this photo"
+    questions.
+  - `Auto` uses the best path available: if the selected model can see images it
+    sends the image, otherwise it extracts locally. It never hard-fails.
+  - Vision support is detected even on endpoints that publish no capability
+    metadata, using connection overrides, per-model overrides and a conservative
+    name heuristic. Testing a connection probes the endpoint and reports what it
+    found.
+  - If a vision request fails (rate limit, upstream error), ACE retries once with
+    the extracted text so you still get an answer, and says so.
+  - Screenshots and diagrams are sent losslessly (PNG) because JPEG artefacts
+    corrupt small text; photos stay JPEG so payloads stay small. Images that are
+    already valid and small enough are sent untouched.
+  - HEIC/HEIF (iPhone photos) are converted once at upload, since browsers and
+    providers cannot use them directly
+  - Answers read the image directly: ACE does not comment on image size,
+    resolution or how the image was read, and asks what you want done with the
+    image when your message does not say
+  - In extract mode, questions that need real sight ("what color is this") are
+    answered honestly rather than guessed
+- **Per-message image choice**: when an image is attached, the composer shows
+  `Local | Direct | Auto`. It starts from your Settings default and applies to that
+  message only, so a one-off "send this photo to the model" never changes your saved
+  privacy setting. Choosing Direct against a model that cannot see images stops with a
+  clear message instead of quietly switching to OCR.
 - Providers:
   - **Ollama** (local, native API)
   - **OpenAI** and **Anthropic** (native Messages API)
@@ -35,6 +79,8 @@ Settings.
   labels, and descriptions that include defaults and impact
 - Agent tools:
   - list / read / search / write / delete files (delete goes to Recycle Bin)
+  - search matches file names first, and only reads file contents if no name
+    matches, so "where is this file?" answers immediately
   - PowerShell commands
   - screenshots
   - system info
@@ -44,7 +90,7 @@ Settings.
 - Audit log with an Activity view
 - Session usage badge with tokens and estimated cost
 
-Not in v0.2.0: semantic memory (planned for v0.2.1), image/3D generation,
+Not in v0.2.4: semantic memory (planned next), image/3D generation,
 browser control, installer, plugin signing or sandboxing.
 
 ## Requirements
@@ -57,8 +103,9 @@ browser control, installer, plugin signing or sandboxing.
 
 ## Run the exe (easiest)
 
-`release\ACE-0.2.0.exe` is a portable single-file build with the Python backend
-bundled. Double-click it — no Python, Node.js or terminal needed.
+`release\ACE-0.2.4.exe` is a portable single-file build with the Python backend
+bundled (including the local OCR engine). Double-click it — no Python, Node.js
+or terminal needed.
 
 - Local models need [Ollama](https://ollama.com); ACE can start it for you.
 - Cloud providers need an API key, stored in Windows Credential Manager.
@@ -78,7 +125,16 @@ npm run dist
 
 This builds the UI, bundles the backend with PyInstaller (install it with
 `.venv\Scripts\python.exe -m pip install pyinstaller`) and packages
-`release\ACE-0.2.0.exe` with electron-builder.
+`release\ACE-0.2.4.exe` with electron-builder.
+
+After building, you can verify the bundled runtime (Pillow, HEIC support, OCR
+models, image pipeline, database) without opening the UI:
+
+```powershell
+$env:ACE_SELFTEST='1'; .\release\win-unpacked\resources\backend\ace-backend.exe
+```
+
+It prints one line per component and exits non-zero if anything is missing.
 
 ## Run from source
 
@@ -104,7 +160,9 @@ npm run dev
 
 ```powershell
 npm run check:backend
+npm run test:backend                               # backend unit + adversarial suite
 $env:ACE_SMOKE='1'; npx electron .                  # UI screenshot -> data/ui-smoke.png
+$env:ACE_SMOKE='1'; $env:ACE_SMOKE_IMAGE='1'; npx electron .  # image upload + preview smoke
 $env:ACE_SMOKE='1'; $env:ACE_SMOKE_CHAT='1'; npx electron .   # real chat round-trip
 ```
 
@@ -204,4 +262,9 @@ provider kinds, duplicate provider kinds, and presets containing secrets.
 | T1 | safe writes (workspace) | allowed + logged |
 | T2 | destructive / shell | approval required |
 
-System folders (Windows, Program Files) and ACE's own data are protected.
+System folders (Windows, Program Files) and ACE's own data are protected. Those paths stay
+blocked in **every** mode, including Unrestricted — Unrestricted means ACE stops asking, not
+that it may rewrite Windows.
+
+Changing the safety mode takes effect immediately; it is saved the moment you pick it, and
+every decision is written to the Activity log.

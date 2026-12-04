@@ -7,6 +7,7 @@ from .config import WORKSPACE_DIR
 
 SAFETY_MODES = ("safe", "balanced", "trusted", "unrestricted")
 MODEL_COSTS = ("free", "paid", "any")
+IMAGE_INPUT_MODES = ("auto", "extract", "direct")
 SETTINGS_KEY = "app"
 
 
@@ -27,6 +28,10 @@ def default_settings() -> dict[str, Any]:
         "max_steps": 12,
         "temperature": 0.4,
         "onboarding_complete": False,
+        "image_input_mode": "auto",
+        "image_extract_ocr": True,
+        "image_direct_max_images": 8,
+        "image_extract_max_chars": 12000,
     }
 
 
@@ -50,6 +55,17 @@ def get_settings() -> dict[str, Any]:
     if merged.get("default_model_cost") not in MODEL_COSTS:
         merged["default_model_cost"] = "any"
     merged["onboarding_complete"] = bool(merged.get("onboarding_complete"))
+    if merged.get("image_input_mode") not in IMAGE_INPUT_MODES:
+        merged["image_input_mode"] = "auto"
+    merged["image_extract_ocr"] = bool(merged.get("image_extract_ocr", True))
+    try:
+        merged["image_direct_max_images"] = max(1, min(int(merged.get("image_direct_max_images", 8)), 20))
+    except (TypeError, ValueError):
+        merged["image_direct_max_images"] = 8
+    try:
+        merged["image_extract_max_chars"] = max(1000, min(int(merged.get("image_extract_max_chars", 12000)), 60000))
+    except (TypeError, ValueError):
+        merged["image_extract_max_chars"] = 12000
     return merged
 
 
@@ -101,6 +117,33 @@ def update_settings(patch: dict[str, Any]) -> dict[str, Any]:
             clean["temperature"] = max(0.0, min(float(patch["temperature"]), 1.5))
         except (TypeError, ValueError):
             raise ValueError("temperature must be a number between 0 and 1.5")
+
+    if "image_input_mode" in patch:
+        mode = str(patch["image_input_mode"] or "").strip().lower()
+        if mode not in IMAGE_INPUT_MODES:
+            raise ValueError(
+                f"Invalid image_input_mode. Choose one of: {', '.join(IMAGE_INPUT_MODES)}"
+            )
+        clean["image_input_mode"] = mode
+
+    if "image_extract_ocr" in patch:
+        clean["image_extract_ocr"] = bool(patch["image_extract_ocr"])
+
+    if "image_direct_max_images" in patch:
+        try:
+            clean["image_direct_max_images"] = max(
+                1, min(int(patch["image_direct_max_images"]), 20)
+            )
+        except (TypeError, ValueError):
+            raise ValueError("image_direct_max_images must be a number between 1 and 20")
+
+    if "image_extract_max_chars" in patch:
+        try:
+            clean["image_extract_max_chars"] = max(
+                1000, min(int(patch["image_extract_max_chars"]), 60000)
+            )
+        except (TypeError, ValueError):
+            raise ValueError("image_extract_max_chars must be a number between 1000 and 60000")
 
     merged = {**current, **clean}
     db.set_setting(SETTINGS_KEY, merged)

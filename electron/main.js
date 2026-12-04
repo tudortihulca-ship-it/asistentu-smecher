@@ -268,6 +268,86 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function runSmokeImage() {
+  const evaluate = (code) => mainWindow.webContents.executeJavaScript(code, true);
+
+  // Build a PNG in the renderer, upload it through the real composer flow, then
+  // verify the preview <img> actually loads (catches CSP/URL/backend breakage).
+  const uploaded = await evaluate(`
+    (async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 320; canvas.height = 120;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 320, 120);
+      ctx.fillStyle = '#000000';
+      ctx.font = '28px sans-serif';
+      ctx.fillText('SMOKE IMAGE 4242', 16, 70);
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
+      const file = new File([blob], 'smoke.png', { type: 'image/png' });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const area = document.querySelector('.composer textarea');
+      if (!area) return { error: 'no textarea' };
+      area.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+      );
+      for (let i = 0; i < 160; i += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        const chip = document.querySelector('.attachment-chip');
+        if (!chip) continue;
+        if (chip.classList.contains('error')) return { error: chip.innerText.trim() };
+        if (chip.classList.contains('ready')) {
+          const img = chip.querySelector('img.attachment-thumb');
+          if (!img) return { error: 'no thumbnail element' };
+          if (!img.complete) continue;
+          if (img.naturalWidth === 0) {
+            return { error: 'thumbnail failed to load (CSP or URL problem)' };
+          }
+          return { ok: true, width: img.naturalWidth, height: img.naturalHeight };
+        }
+      }
+      return { error: 'upload did not finish' };
+    })()
+  `);
+  log(`[smoke-image] ${JSON.stringify(uploaded)}`);
+
+  // Second, harder check: the history path loads previews from
+  // http://127.0.0.1:<port>/api/attachments/file. The composer thumbnail uses a
+  // blob: URL, so only this check can catch a CSP/URL regression.
+  const served = await evaluate(`
+    (async () => {
+      const cfg = await window.ace.getConfig();
+      const base = 'http://127.0.0.1:' + cfg.port;
+      const canvas = document.createElement('canvas');
+      canvas.width = 200; canvas.height = 90;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#0b5fff'; ctx.fillRect(0, 0, 200, 90);
+      const dataUrl = canvas.toDataURL('image/png');
+      const res = await fetch(base + '/api/attachments/image', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-ace-token': cfg.token },
+        body: JSON.stringify({ filename: 'served.png', data_url: dataUrl })
+      });
+      if (!res.ok) return { error: 'upload failed ' + res.status };
+      const body = await res.json();
+      const att = body.attachment;
+      const url = base + '/api/attachments/file?path=' +
+        encodeURIComponent(att.path) + '&token=' + encodeURIComponent(cfg.token);
+      const loaded = await new Promise((resolve) => {
+        const img = new Image();
+        const timer = setTimeout(() => resolve({ ok: false, error: 'timed out' }), 15000);
+        img.onload = () => { clearTimeout(timer); resolve({ ok: true, width: img.naturalWidth }); };
+        img.onerror = () => { clearTimeout(timer); resolve({ ok: false, error: 'preview blocked or unreachable (CSP/URL)' }); };
+        img.src = url;
+      });
+      if (!loaded.ok) return { error: loaded.error };
+      return { ok: true, mime: att.mime, width: loaded.width };
+    })()
+  `);
+  log(`[smoke-image] served preview: ${JSON.stringify(served)}`);
+  return served;
+}
+
 async function runSmokeChat() {
   const evaluate = (code) => mainWindow.webContents.executeJavaScript(code, true);
   const smokePrompt =
@@ -308,7 +388,6 @@ async function runSmokeChat() {
   `);
   log(`[smoke-chat] ${clicked}`);
   if (clicked !== "sent") return;
-
   const deadline = Date.now() + 240000;
   let last = "";
   while (Date.now() < deadline) {
@@ -470,8 +549,18 @@ function createWindow() {
 
   if (process.env.ACE_SMOKE === "1") {
     const chatSmoke = process.env.ACE_SMOKE_CHAT === "1";
+    const imageSmoke = process.env.ACE_SMOKE_IMAGE === "1";
     mainWindow.webContents.once("did-finish-load", () => {
+      // Never let a smoke run hang the app forever.
+      setTimeout(() => app.exit(0), 120000);
       setTimeout(async () => {
+        if (imageSmoke) {
+          try {
+            await runSmokeImage();
+          } catch (error) {
+            log(`[smoke-image] failed: ${error}`);
+          }
+        }
         if (chatSmoke) {
           try {
             await runSmokeChat();
@@ -481,7 +570,11 @@ function createWindow() {
         }
         try {
           const image = await mainWindow.webContents.capturePage();
-          const fallbackName = chatSmoke ? "ui-chat-smoke.png" : "ui-smoke.png";
+          const fallbackName = chatSmoke
+            ? "ui-chat-smoke.png"
+            : imageSmoke
+            ? "ui-image-smoke.png"
+            : "ui-smoke.png";
           const target =
             process.env.ACE_SMOKE_PATH || path.join(DATA_DIR, fallbackName);
           fs.mkdirSync(path.dirname(target), { recursive: true });

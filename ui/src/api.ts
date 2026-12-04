@@ -132,6 +132,18 @@ export const api = {
     request<UsageTotals>(`/api/usage/session/${id}`),
   startOllama: () =>
     request<StartOllamaResult>("/api/ollama/start", { method: "POST" }),
+  uploadImage: (filename: string, dataUrl: string) =>
+    request<{ ok: boolean; attachment: import("./types").ImageAttachment }>(
+      "/api/attachments/image",
+      {
+        method: "POST",
+        body: JSON.stringify({ filename, data_url: dataUrl }),
+      }
+    ),
+  attachmentUrl: (path: string) => {
+    const current = getConfig();
+    return `http://127.0.0.1:${current.port}/api/attachments/file?path=${encodeURIComponent(path)}&token=${encodeURIComponent(current.token)}`;
+  },
   audit: (limit = 200) =>
     request<AuditEntry[]>(`/api/audit?limit=${limit}`),
   resolveApproval: (id: string, decision: "approve" | "deny") =>

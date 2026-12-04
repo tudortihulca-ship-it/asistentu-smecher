@@ -2,8 +2,8 @@
 
 A ``.aceplugin`` file is a zip archive with an ``ace-plugin.json`` manifest and
 a Python entry file.  Plugins are trusted, in-process Python code: ACE shows
-their declared permissions and requires an explicit enable step, but v0.2.0
-does not sandbox or sign them.
+their declared permissions and requires an explicit enable step, but this
+version does not sandbox or sign them.
 
 Provider plugins receive a host object with connection-aware helpers.  The
 host resolves API keys itself; plugin code never sees a key.
@@ -35,7 +35,7 @@ MAX_FILES = 2000
 
 TRUST_WARNING = (
     "Plugins are trusted Python code that runs inside ACE with the same access "
-    "as the app itself. Only install plugins you trust. Version 0.2.0 shows "
+    "as the app itself. Only install plugins you trust. This version shows "
     "declared permissions and requires an explicit enable step, but it does not "
     "sandbox plugins or verify signatures."
 )

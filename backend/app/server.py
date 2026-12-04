@@ -8,10 +8,10 @@ from typing import Any
 
 from fastapi import Body, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
-from . import audit, config, connections, db, ollama, plugins, trace
-from . import settings as settings_mod
+from . import attachments as attachments_mod, audit, config, connections, db, ollama, plugins, trace
+from . import image_reading, settings as settings_mod
 from .agent import Agent
 from .permissions import ApprovalManager
 from .providers import register_builtins
@@ -56,7 +56,22 @@ async def lifespan(_app: FastAPI):
     trace.info(f"ACE backend {config.APP_VERSION} started")
     if loaded:
         trace.info(f"Plugins loaded: {', '.join(loaded)}")
+
+    # Load and warm the OCR models in the background. The first OCR call on a
+    # cold engine costs roughly twice a warm one (measured 6.4s vs 3.3s on a
+    # real worksheet) because of ONNX graph optimisation and thread-pool setup.
+    # Paying that at startup means the user's first screenshot does not.
+    async def _warm_ocr() -> None:
+        try:
+            await asyncio.to_thread(image_reading.warm_up_ocr)
+            trace.info("OCR engine warmed")
+        except Exception as exc:  # OCR is optional; never block startup
+            trace.info(f"OCR warm-up skipped: {type(exc).__name__}")
+
+    warm_task = asyncio.create_task(_warm_ocr())
+
     yield
+    warm_task.cancel()
     for task in list(tasks.values()):
         task.cancel()
 
@@ -76,8 +91,15 @@ app.add_middleware(
 async def token_guard(request, call_next):
     if request.method == "OPTIONS" or request.url.path == "/health":
         return await call_next(request)
-    if config.TOKEN and request.headers.get("x-ace-token") != config.TOKEN:
-        return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+    if config.TOKEN:
+        header_token = request.headers.get("x-ace-token")
+        query_token = request.query_params.get("token")
+        # Allow query token only for attachment file reads (used by <img src>).
+        if request.url.path == "/api/attachments/file":
+            if header_token != config.TOKEN and query_token != config.TOKEN:
+                return JSONResponse(status_code=401, content={"error": "Unauthorized"})
+        elif header_token != config.TOKEN:
+            return JSONResponse(status_code=401, content={"error": "Unauthorized"})
     return await call_next(request)
 
 
@@ -114,6 +136,29 @@ async def patch_settings(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         return updated
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+# ------------------------------------------------------------------ attachments
+@app.post("/api/attachments/image")
+async def upload_image_attachment(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    data_url = str(payload.get("data_url") or "")
+    filename = str(payload.get("filename") or "image")
+    if not data_url:
+        raise HTTPException(status_code=400, detail="data_url is required.")
+    try:
+        info = attachments_mod.save_image_data_url(data_url, filename=filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "attachment": info}
+
+
+@app.get("/api/attachments/file")
+async def get_attachment_file(path: str = Query(...)) -> FileResponse:
+    try:
+        resolved = attachments_mod.resolve_attachment_path({"path": path})
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return FileResponse(str(resolved))
 
 
 # ------------------------------------------------------------------ sessions
@@ -345,9 +390,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
             if message_type == "chat":
                 session_id = str(payload.get("session_id") or "")
                 content = str(payload.get("content") or "").strip()
-                if not session_id or not content:
+                raw_attachments = payload.get("attachments")
+                attachments = raw_attachments if isinstance(raw_attachments, list) else []
+                if not session_id or (not content and not attachments):
                     await websocket.send_json(
-                        {"type": "error", "error": "session_id and content are required."}
+                        {
+                            "type": "error",
+                            "error": "session_id and content or attachments are required.",
+                        }
                     )
                     continue
                 existing = tasks.get(session_id)
@@ -368,6 +418,8 @@ async def websocket_endpoint(websocket: WebSocket, token: str = Query(default=""
                         content,
                         str(payload.get("connection_id") or ""),
                         str(payload.get("model_cost") or ""),
+                        attachments,
+                        str(payload.get("image_mode") or ""),
                     )
                 )
                 tasks[session_id] = task

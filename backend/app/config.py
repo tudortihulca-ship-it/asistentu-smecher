@@ -1,9 +1,9 @@
-"""Shared configuration and paths for the ACE backend."""
+﻿"""Shared configuration and paths for the ACE backend."""
 import os
 import sys
 from pathlib import Path
 
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.2.4"
 FROZEN = bool(getattr(sys, "frozen", False))
 
 if FROZEN:
@@ -21,6 +21,8 @@ DATA_DIR = Path(os.environ.get("ACE_DATA_DIR", str(_default_data))).resolve()
 WORKSPACE_DIR = Path(os.environ.get("ACE_WORKSPACE_DIR", str(_default_workspace))).resolve()
 DB_PATH = DATA_DIR / "ace.db"
 SCREENSHOT_DIR = DATA_DIR / "screenshots"
+UPLOAD_DIR = DATA_DIR / "uploads"
+IMAGE_CACHE_DIR = DATA_DIR / "image_cache"
 LOG_DIR = DATA_DIR / "logs"
 PLUGIN_DIR = DATA_DIR / "plugins"
 AI_TRACE_PATH = LOG_DIR / "ai-trace.log"
@@ -34,5 +36,7 @@ def ensure_dirs() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     WORKSPACE_DIR.mkdir(parents=True, exist_ok=True)
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    IMAGE_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     PLUGIN_DIR.mkdir(parents=True, exist_ok=True)

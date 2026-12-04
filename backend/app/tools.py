@@ -1,4 +1,4 @@
-"""Tool implementations exposed to the model, with schemas and tiers."""
+﻿"""Tool implementations exposed to the model, with schemas and tiers."""
 import asyncio
 import ctypes
 import json
@@ -14,12 +14,27 @@ from typing import Any, Optional
 from send2trash import send2trash
 
 from .config import APP_VERSION, SCREENSHOT_DIR, WORKSPACE_DIR
+from . import image_reading
 from .permissions import resolve_path
 
 MAX_READ_BYTES = 1_000_000
 MAX_OUTPUT = 30_000
 MAX_SEARCH_FILES = 5000
+# Content search only reads files below this size; larger ones are skipped
+# instead of being read into memory during a "where is this file?" query.
+MAX_SEARCH_BYTES = 512 * 1024
 SKIP_DIRS = {".git", "node_modules", ".venv", "__pycache__", "data", "dist", ".ollama"}
+# Extensions that never contain searchable text. Skipping them avoids reading
+# and decoding binaries (images, archives, executables) on every search.
+BINARY_EXT = {
+    ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic", ".heif", ".ico", ".tif", ".tiff",
+    ".mp3", ".mp4", ".wav", ".avi", ".mkv", ".mov", ".webm", ".flac",
+    ".zip", ".7z", ".rar", ".gz", ".tar", ".bz2", ".xz",
+    ".exe", ".dll", ".pyd", ".so", ".bin", ".dat", ".msi", ".cab",
+    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
+    ".onnx", ".pt", ".pth", ".safetensors", ".gguf",
+    ".pyc", ".class", ".jar", ".woff", ".woff2", ".ttf", ".otf", ".db", ".sqlite",
+}
 
 
 # ------------------------------------------------------------------ schemas
@@ -28,7 +43,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "fs_list",
-            "description": "List files and folders at a path. Returns name, type, size and modified time. Defaults to the ACE workspace.",
+            "description": "List files and folders at a path. Returns name, type, size and modified time. Defaults to the ACE workspace. This is the only directory-listing tool; there is no separate 'ls' or 'dir'.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -45,7 +60,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "fs_read",
-            "description": "Read a text file and return its contents. Binary files are rejected.",
+            "description": "Read a text file and return its contents. Binary files are rejected. This is the only file-reading tool; there is no 'read' or 'cat'.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -63,7 +78,7 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "fs_search",
-            "description": "Search files by name or text content under a folder. Skips .git, node_modules and other heavy folders.",
+            "description": "Find files by name, and optionally by text inside them. Name matching is fast; content matching reads files and is slower. Use search_content=false when you only need to locate a file.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -75,6 +90,10 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "max_results": {
                         "type": "integer",
                         "description": "Maximum matches (default 50, max 200).",
+                    },
+                    "search_content": {
+                        "type": "boolean",
+                        "description": "Also search text inside files. Default true. Set false to match file names only (much faster).",
                     },
                 },
                 "required": ["query"],
@@ -147,6 +166,24 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "image_read",
+            "description": "Read an image file and extract local OCR/text evidence without sending image bytes to the chat model. Use this for screenshots, documents, UI images, or when you need to understand an image file on disk.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Image file path to read."},
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "Maximum OCR characters to return (default 12000).",
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "model_info",
             "description": (
                 "The AI model ACE is currently running on and the Ollama models "
@@ -170,6 +207,107 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
         },
     },
 ]
+
+
+# ------------------------------------------------------------------ tool names
+TOOL_NAMES: set[str] = {entry["function"]["name"] for entry in TOOLS_SCHEMA}
+
+# Models routinely call tools by a generic name they invented ("read", "ls",
+# "bash") instead of the advertised one. That used to land in the *unknown tool*
+# branch of permissions.decide(), which defaults to tier T2 and therefore raised
+# an approval card for a read-only action — nine times, in the user's log, each
+# waiting up to 300 s. Resolving the common aliases to the real tool removes
+# both the wrong-name error and the bogus approval prompt.
+TOOL_ALIASES: dict[str, str] = {
+    "read": "fs_read",
+    "read_file": "fs_read",
+    "readfile": "fs_read",
+    "cat": "fs_read",
+    "open": "fs_read",
+    "open_file": "fs_read",
+    "view": "fs_read",
+    "write": "fs_write",
+    "write_file": "fs_write",
+    "writefile": "fs_write",
+    "create_file": "fs_write",
+    "createfile": "fs_write",
+    "save_file": "fs_write",
+    "edit_file": "fs_write",
+    "append_file": "fs_write",
+    "ls": "fs_list",
+    "list": "fs_list",
+    "list_files": "fs_list",
+    "listfiles": "fs_list",
+    "list_dir": "fs_list",
+    "listdir": "fs_list",
+    "dir": "fs_list",
+    "search": "fs_search",
+    "find": "fs_search",
+    "find_file": "fs_search",
+    "grep": "fs_search",
+    "glob": "fs_search",
+    "search_files": "fs_search",
+    "delete": "fs_delete",
+    "remove": "fs_delete",
+    "remove_file": "fs_delete",
+    "rm": "fs_delete",
+    "del": "fs_delete",
+    "shell": "shell_run",
+    "bash": "shell_run",
+    "sh": "shell_run",
+    "run": "shell_run",
+    "exec": "shell_run",
+    "execute": "shell_run",
+    "run_command": "shell_run",
+    "powershell": "shell_run",
+    "pwsh": "shell_run",
+    "cmd": "shell_run",
+    "screenshot": "screen_capture",
+    "screen_shot": "screen_capture",
+    "capture_screen": "screen_capture",
+    "capture": "screen_capture",
+    "read_image": "image_read",
+    "view_image": "image_read",
+    "ocr": "image_read",
+    "image_ocr": "image_read",
+    "describe_image": "image_read",
+    "model": "model_info",
+    "current_model": "model_info",
+    "get_model_info": "model_info",
+    "sys_info": "system_info",
+    "systeminfo": "system_info",
+    "os_info": "system_info",
+    "get_system_info": "system_info",
+}
+
+
+def resolve_tool_name(name: str) -> Optional[str]:
+    """Map a model's tool name onto a real tool, or None if there is none.
+
+    Only exact, case-insensitive matches are accepted. Fuzzy guessing would be
+    dangerous on a deleting tool, so an unrecognised name stays unknown.
+    """
+    clean = str(name or "").strip()
+    if not clean:
+        return None
+    if clean in TOOL_NAMES:
+        return clean
+    lowered = clean.lower()
+    if lowered in TOOL_NAMES:
+        return lowered
+    alias = TOOL_ALIASES.get(lowered)
+    if alias in TOOL_NAMES:
+        return alias
+    # Tolerate the common "namespace.tool" and "tool:v2" decoration.
+    for separator in (".", ":", "/"):
+        if separator in lowered:
+            segments = [part for part in lowered.split(separator) if part]
+            for segment in reversed(segments):
+                if segment in TOOL_NAMES:
+                    return segment
+                if TOOL_ALIASES.get(segment) in TOOL_NAMES:
+                    return TOOL_ALIASES[segment]
+    return None
 
 
 # ------------------------------------------------------------------ helpers
@@ -245,7 +383,18 @@ def _fs_read(path: str, max_bytes: int = 200_000) -> dict[str, Any]:
         return {"ok": False, "error": f"Cannot read file: {exc}"}
 
 
-def _fs_search(query: str, root: Optional[str] = None, max_results: int = 50) -> dict[str, Any]:
+def _fs_search(
+    query: str,
+    root: Optional[str] = None,
+    max_results: int = 50,
+    search_content: bool = True,
+) -> dict[str, Any]:
+    """Find files by name, then (optionally) by text content.
+
+    Name matching runs first and costs only a directory walk, so "where is this
+    file?" answers in milliseconds instead of reading every file on disk.
+    Content matching only starts if name matching fell short.
+    """
     needle = (query or "").strip().lower()
     if not needle:
         return {"ok": False, "error": "Search query is empty."}
@@ -253,29 +402,54 @@ def _fs_search(query: str, root: Optional[str] = None, max_results: int = 50) ->
     if not base.exists():
         return {"ok": False, "error": f"Search root does not exist: {base}"}
     limit = max(1, min(int(max_results or 50), 200))
-    matches: list[dict[str, Any]] = []
-    scanned = 0
-    truncated = False
 
+    files: list[Path] = []
+    walk_truncated = False
     for dirpath, dirnames, filenames in os.walk(base):
         dirnames[:] = [name for name in dirnames if name.lower() not in SKIP_DIRS]
         for filename in filenames:
-            if len(matches) >= limit or scanned >= MAX_SEARCH_FILES:
-                truncated = True
+            if len(files) >= MAX_SEARCH_FILES:
+                walk_truncated = True
                 break
-            scanned += 1
-            file_path = Path(dirpath) / filename
-            if needle in filename.lower():
-                matches.append(
-                    {"path": str(file_path), "match": "filename", "line": None, "snippet": filename}
-                )
+            files.append(Path(dirpath) / filename)
+        if walk_truncated:
+            break
+
+    # Pass 1: filename matches. No file is read in this pass.
+    matches: list[dict[str, Any]] = []
+    name_hits: set[str] = set()
+    for file_path in files:
+        if needle in file_path.name.lower():
+            name_hits.add(str(file_path))
+            matches.append(
+                {"path": str(file_path), "match": "filename", "line": None, "snippet": file_path.name}
+            )
+            if len(matches) >= limit:
+                break
+
+    content_scanned = 0
+    content_skipped = 0
+    # Only read file bodies when the user explicitly wanted content matching.
+    # A filename hit is already the answer to "where is this file?".
+    if search_content and not name_hits and len(matches) < limit:
+        # Pass 2: content matches, skipping binary and oversized files.
+        for file_path in files:
+            if len(matches) >= limit:
+                break
+            if str(file_path) in name_hits:
+                continue
+            if file_path.suffix.lower() in BINARY_EXT:
+                content_skipped += 1
                 continue
             try:
-                if file_path.stat().st_size > 1_000_000:
+                if file_path.stat().st_size > MAX_SEARCH_BYTES:
+                    content_skipped += 1
                     continue
                 content = file_path.read_text(encoding="utf-8", errors="ignore")
             except OSError:
+                content_skipped += 1
                 continue
+            content_scanned += 1
             index = content.lower().find(needle)
             if index == -1:
                 continue
@@ -293,17 +467,17 @@ def _fs_search(query: str, root: Optional[str] = None, max_results: int = 50) ->
                     "snippet": snippet[:300],
                 }
             )
-        if len(matches) >= limit or scanned >= MAX_SEARCH_FILES:
-            truncated = True
-            break
 
     return {
         "ok": True,
         "query": query,
         "root": str(base),
         "matches": matches,
-        "scanned_files": scanned,
-        "truncated": truncated,
+        "files_considered": len(files),
+        "content_scanned": content_scanned,
+        "content_skipped": content_skipped,
+        # Only true when results are cut short by a hard cap.
+        "truncated": walk_truncated or len(matches) >= limit,
     }
 
 
@@ -398,6 +572,14 @@ async def _screen_capture() -> dict[str, Any]:
     SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
     filename = f"screenshot-{datetime.now().strftime('%Y%m%d-%H%M%S')}.png"
     target = SCREENSHOT_DIR / filename
+
+    # Direct screen read first: spawning PowerShell costs ~4s (interpreter
+    # startup plus two Add-Type compilations) for work Pillow does in ~0.06s.
+    # Measured 4.2s -> 0.27s for a 3840x1080 capture.
+    fast = await asyncio.to_thread(_grab_screen_pillow, target)
+    if fast.get("ok"):
+        return fast
+
     safe_path = str(target).replace("'", "''")
     script = (
         "Add-Type -AssemblyName System.Windows.Forms;"
@@ -429,6 +611,38 @@ async def _screen_capture() -> dict[str, Any]:
         text = (output or b"").decode("utf-8", errors="replace")
         return {"ok": False, "error": f"Screenshot was not created. {text[:500]}"}
     return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+
+def _grab_screen_pillow(target: Path) -> dict[str, Any]:
+    """Capture the whole virtual desktop with Pillow. Fastest path."""
+    try:
+        from PIL import ImageGrab
+    except Exception as exc:
+        return {"ok": False, "error": f"Pillow unavailable: {exc}"}
+    try:
+        image = ImageGrab.grab(all_screens=True)
+    except Exception as exc:
+        return {"ok": False, "error": f"Screen grab failed: {exc}"}
+    try:
+        image.save(target, "PNG")
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not save screenshot: {exc}"}
+    if not target.exists():
+        return {"ok": False, "error": "Screenshot was not created."}
+    return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+
+def _image_read(path: str, max_chars: int = 12000) -> dict[str, Any]:
+    target = resolve_path(path)
+    if not target.exists():
+        return {"ok": False, "error": f"Image does not exist: {target}"}
+    if target.is_dir():
+        return {"ok": False, "error": "That is a folder. Provide an image file path."}
+    try:
+        limit = max(1000, min(int(max_chars or 12000), 60000))
+        return image_reading.extract_image_path(target, ocr=True, max_chars=limit)
+    except Exception as exc:
+        return {"ok": False, "error": f"Image read failed: {exc}", "path": str(target)}
 
 
 def _system_info() -> dict[str, Any]:
@@ -480,6 +694,18 @@ def _system_info() -> dict[str, Any]:
 async def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(args, dict):
         args = {}
+    resolved = resolve_tool_name(name)
+    if resolved is None:
+        available = ", ".join(sorted(TOOL_NAMES))
+        return {
+            "ok": False,
+            "error": (
+                f"Unknown tool: {name}. There is no tool with that name. "
+                f"Use one of: {available}."
+            ),
+            "unknown_tool": True,
+        }
+    name = resolved
     try:
         if name == "fs_list":
             return await asyncio.to_thread(_fs_list, args.get("path"))
@@ -493,6 +719,7 @@ async def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 args.get("query", ""),
                 args.get("root"),
                 args.get("max_results", 50),
+                bool(args.get("search_content", True)),
             )
         if name == "fs_write":
             return await asyncio.to_thread(
@@ -511,6 +738,10 @@ async def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
             )
         if name == "screen_capture":
             return await _screen_capture()
+        if name == "image_read":
+            return await asyncio.to_thread(
+                _image_read, args.get("path", ""), args.get("max_chars", 12000)
+            )
         if name == "system_info":
             return await asyncio.to_thread(_system_info)
         return {"ok": False, "error": f"Unknown tool: {name}"}

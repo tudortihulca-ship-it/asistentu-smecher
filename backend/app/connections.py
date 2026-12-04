@@ -769,6 +769,24 @@ async def test_connection(connection_id: str, refresh: bool = True) -> dict[str,
                 models = await _fetch_models(connection, refresh=refresh)
                 entry["models"] = len(models)
                 entry["model_ids"] = [model.id for model in models]
+                entry["vision_models"] = [
+                    model.id for model in models if model.supports_vision
+                ]
+                # Capability metadata is often missing on compatible gateways.
+                # Probe a model only when its vision support is still unknown.
+                probe = getattr(provider, "probe_vision", None)
+                if probe is not None and models:
+                    known = entry["vision_models"]
+                    unknown = [m for m in models if m.id not in known]
+                    if unknown and connection.kind == "openai_compat":
+                        target = unknown[0]
+                        verdict = await probe(connection, secret, target.id)
+                        entry["vision_probe"] = {
+                            "model": target.id,
+                            "supports_vision": verdict,
+                        }
+                        if verdict is True and target.id not in known:
+                            entry["vision_models"].append(target.id)
             except ProviderError:
                 pass
     except ProviderError as exc:

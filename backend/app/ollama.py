@@ -38,6 +38,7 @@ async def status() -> dict[str, Any]:
                     "size": item.get("size"),
                     "modified_at": item.get("modified_at"),
                     "family": details.get("family"),
+                    "families": details.get("families") or [],
                     "parameter_size": details.get("parameter_size"),
                     "quantization": details.get("quantization_level"),
                 }

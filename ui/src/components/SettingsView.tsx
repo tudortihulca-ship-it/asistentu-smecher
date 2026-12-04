@@ -83,6 +83,14 @@ export function SettingsView({
   const [folders, setFolders] = useState(settings.allowed_folders.join("\n"));
   const [maxSteps, setMaxSteps] = useState(String(settings.max_steps));
   const [temperature, setTemperature] = useState(String(settings.temperature));
+  const [imageInputMode, setImageInputMode] = useState(settings.image_input_mode);
+  const [imageExtractOcr, setImageExtractOcr] = useState(settings.image_extract_ocr);
+  const [imageDirectMaxImages, setImageDirectMaxImages] = useState(
+    String(settings.image_direct_max_images)
+  );
+  const [imageExtractMaxChars, setImageExtractMaxChars] = useState(
+    String(settings.image_extract_max_chars)
+  );
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
@@ -105,6 +113,10 @@ export function SettingsView({
     setFolders(settings.allowed_folders.join("\n"));
     setMaxSteps(String(settings.max_steps));
     setTemperature(String(settings.temperature));
+    setImageInputMode(settings.image_input_mode);
+    setImageExtractOcr(settings.image_extract_ocr);
+    setImageDirectMaxImages(String(settings.image_direct_max_images));
+    setImageExtractMaxChars(String(settings.image_extract_max_chars));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settingsKey]);
 
@@ -179,6 +191,10 @@ export function SettingsView({
           .filter(Boolean),
         max_steps: Number(maxSteps) || 12,
         temperature: Number(temperature) || 0.4,
+        image_input_mode: imageInputMode,
+        image_extract_ocr: imageExtractOcr,
+        image_direct_max_images: Number(imageDirectMaxImages) || 8,
+        image_extract_max_chars: Number(imageExtractMaxChars) || 12000,
       });
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2200);
@@ -186,6 +202,23 @@ export function SettingsView({
       setError(String(err));
     } finally {
       setSaving(false);
+    }
+  };
+
+  // Safety mode is a security control, so it saves the moment it changes.
+  // Requiring a "Save changes" click (which lives far up the page) meant a
+  // chosen mode could silently never be applied while the user believed it was.
+  const changeSafetyMode = async (next: string) => {
+    const previous = mode;
+    setMode(next);
+    setError("");
+    try {
+      await onSave({ safety_mode: next });
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 2200);
+    } catch (err) {
+      setMode(previous);
+      setError(String(err));
     }
   };
 
@@ -247,7 +280,7 @@ export function SettingsView({
   const removeConnection = async (connection: Connection) => {
     if (
       !window.confirm(
-        `Delete “${connection.label}”? Its saved API key is removed too. Fallback chains that reference it will skip it when it fails.`
+        `Delete "${connection.label}"? Its saved API key is removed too. Fallback chains that reference it will skip it when it fails.`
       )
     ) {
       return;
@@ -654,7 +687,7 @@ export function SettingsView({
         <select
           className="settings-select"
           value={mode}
-          onChange={(event) => setMode(event.target.value)}
+          onChange={(event) => void changeSafetyMode(event.target.value)}
         >
           {safetyModes.map((safety) => (
             <option key={safety} value={safety}>
@@ -663,9 +696,12 @@ export function SettingsView({
           ))}
         </select>
         <p className="mode-help">{modeHelp[mode]}</p>
+        <p className="auto-save-note">
+          Saved immediately — no need to press Save changes.
+        </p>
         <div className="tier-note">
           Protected system folders (Windows, Program Files) and ACE's own files
-          can never be edited or deleted by file tools.
+          can never be edited or deleted by file tools, even in Unrestricted.
         </div>
       </section>
 
@@ -735,6 +771,90 @@ export function SettingsView({
           value={temperature}
           onChange={(event) => setTemperature(event.target.value)}
         />
+      </section>
+
+      <section className="panel">
+        <h3>
+          Image reading
+          <HelpTip
+            label="About image reading"
+            text="Auto uses local extraction by default to save image limits. Extract reads images locally with OCR and sends text evidence to the model (no image bytes). Direct sends image bytes to a vision-capable model and may use image limits/tokens."
+          />
+        </h3>
+        <p className="panel-sub">
+          Control how ACE handles attached images. Extract is best for limited
+          or non-vision models; Direct is best for vision-capable models.
+        </p>
+
+        <div className="panel-row">
+          <div>
+            <div className="setting-label">Image input mode</div>
+            <p className="panel-sub">
+              Auto: local extraction by default (saves image limits). Use Direct for vision-capable models.
+            </p>
+          </div>
+          <select
+            className="settings-select"
+            value={imageInputMode}
+            onChange={(event) =>
+              setImageInputMode(event.target.value as Settings["image_input_mode"])
+            }
+          >
+            <option value="auto">Auto (recommended)</option>
+            <option value="extract">Extract locally (OCR/text evidence)</option>
+            <option value="direct">Direct to vision model</option>
+          </select>
+        </div>
+
+        <label className="check-field" style={{ marginTop: 12 }}>
+          <input
+            type="checkbox"
+            checked={imageExtractOcr}
+            onChange={(event) => setImageExtractOcr(event.target.checked)}
+          />
+          <span>
+            Use OCR during local extraction
+            <HelpTip
+              label="About OCR"
+              text="OCR extracts readable text from screenshots, documents, and UI images. It runs locally in ACE. Disable it only if you want faster/rougher extraction and do not need text."
+            />
+          </span>
+        </label>
+
+        <div className="panel-row" style={{ marginTop: 12 }}>
+          <div>
+            <div className="setting-label">Direct image max</div>
+            <p className="panel-sub">
+              Max images sent directly in one request. Extra images fall back to local extraction.
+            </p>
+          </div>
+          <input
+            className="number-input"
+            type="number"
+            min={1}
+            max={20}
+            value={imageDirectMaxImages}
+            onChange={(event) => setImageDirectMaxImages(event.target.value)}
+          />
+        </div>
+
+        <div className="panel-row" style={{ marginTop: 12 }}>
+          <div>
+            <div className="setting-label">Extract text limit</div>
+            <p className="panel-sub">
+              Max OCR characters per image included as evidence for the model.
+            </p>
+          </div>
+          <input
+            className="number-input"
+            type="number"
+            min={1000}
+            max={60000}
+            step={500}
+            value={imageExtractMaxChars}
+            onChange={(event) => setImageExtractMaxChars(event.target.value)}
+          />
+        </div>
       </section>
 
       <section className="panel">

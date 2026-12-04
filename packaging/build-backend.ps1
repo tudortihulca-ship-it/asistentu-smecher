@@ -20,6 +20,11 @@ try {
         --collect-submodules 'uvicorn' `
         --collect-submodules 'keyring' `
         --collect-submodules 'win32ctypes' `
+        --collect-submodules 'rapidocr_onnxruntime' `
+        --collect-data 'rapidocr_onnxruntime' `
+        --collect-submodules 'onnxruntime' `
+        --hidden-import 'PIL._tkinter_finder' `
+        --hidden-import 'pillow_heif' `
         'packaging\backend_entry.py'
 
     if ($LASTEXITCODE -ne 0) {

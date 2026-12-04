@@ -3,3 +3,6 @@ uvicorn[standard]==0.34.0
 httpx==0.28.1
 send2trash==1.8.3
 keyring==25.7.0
+pillow-heif==1.9.0
+Pillow==13.0.0
+rapidocr-onnxruntime==1.4.4

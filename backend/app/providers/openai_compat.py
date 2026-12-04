@@ -72,6 +72,51 @@ def _parse_pricing(raw: Any) -> Optional[dict[str, float]]:
     return {"input": round(prompt, 6), "output": round(completion, 6)}
 
 
+def _name_looks_vision_capable(model_id: str) -> bool:
+    """Best-effort name heuristic for models known to accept images.
+
+    Only used when the provider reports no capability metadata. Deliberately
+    conservative: a false negative costs an OCR fallback, while a false positive
+    sends image bytes to a text-only model and earns a 400.
+    """
+    name = (model_id or "").lower()
+    markers = (
+        "vision",
+        "-vl",
+        "vl-",
+        "llava",
+        "bakllava",
+        "moondream",
+        "qwen-vl",
+        "qwen2-vl",
+        "qwen2.5-vl",
+        "qwen3-vl",
+        "gpt-4o",
+        "gpt-4.1",
+        "gpt-5",
+        "claude-3",
+        "claude-4",
+        "claude-sonnet",
+        "claude-opus",
+        "claude-haiku",
+        "gemini-1.5",
+        "gemini-2",
+        "pixtral",
+        "internvl",
+        "minicpm-v",
+        "phi-3-vision",
+        "phi-4-multimodal",
+        "glm-4v",
+        "glm-4.5v",
+        "yi-vl",
+        "deepseek-vl",
+        "deepseek-v4",
+        "nova-pro",
+        "nova-lite",
+    )
+    return any(marker in name for marker in markers)
+
+
 def _model_info(connection: Connection, item: dict[str, Any]) -> Optional[ModelInfo]:
     model_id = str(item.get("id") or item.get("name") or "").strip()
     if not model_id:
@@ -87,9 +132,26 @@ def _model_info(connection: Connection, item: dict[str, Any]) -> Optional[ModelI
         supports_tools = bool(config.get("supports_tools", True))
     architecture = item.get("architecture") or {}
     modalities = architecture.get("input_modalities") if isinstance(architecture, dict) else None
-    supports_vision = bool(config.get("supports_vision", False))
+
+    # Vision capability, in priority order:
+    # 1. explicit true in the provider's /models response
+    # 2. explicit override on the connection (user or auto-probe)
+    # 3. per-model override map, e.g. {"deepseek-v4.1-flash-free": true}
+    # 4. name heuristic for known vision families
+    # Many OpenAI-compatible gateways return no capability metadata at all, so
+    # without 2-4 a model that can read images is treated as text-only and ACE
+    # silently falls back to OCR extraction.
+    supports_vision = False
     if isinstance(modalities, list) and "image" in modalities:
         supports_vision = True
+    elif config.get("supports_vision") is True:
+        supports_vision = True
+    else:
+        per_model = config.get("vision_models")
+        if isinstance(per_model, dict) and per_model.get(model_id) is True:
+            supports_vision = True
+        elif _name_looks_vision_capable(model_id):
+            supports_vision = True
     free = bool(pricing and pricing.get("input", 0) == 0 and pricing.get("output", 0) == 0)
     context = item.get("context_length") or item.get("context_window") or config.get(
         "context_window"
@@ -179,6 +241,66 @@ class OpenAICompatibleProvider:
         models.sort(key=lambda model: (not model.free, model.name.lower()))
         return models
 
+    async def probe_vision(
+        self,
+        connection: Connection,
+        secret: Optional[str],
+        model: str,
+    ) -> Optional[bool]:
+        """Ask the endpoint whether ``model`` actually accepts image input.
+
+        Many OpenAI-compatible gateways publish no capability metadata, so the
+        only reliable answer is a tiny real request. Returns True/False, or None
+        when the result is inconclusive (network error, auth problem, quota).
+        """
+        # 1x1 transparent PNG: a valid image with a negligible token cost.
+        tiny_png = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+            "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+        )
+        payload = {
+            "model": model,
+            "max_tokens": 1,
+            "stream": False,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "ok"},
+                        {"type": "image_url", "image_url": {"url": tiny_png}},
+                    ],
+                }
+            ],
+        }
+        try:
+            # Image requests on some gateways take far longer than text: the
+            # model round-trips through a vision front-end. Be patient here.
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+                response = await client.post(
+                    _url(connection, "/chat/completions"),
+                    headers=_headers(connection, secret),
+                    json=payload,
+                )
+        except Exception:
+            return None
+        if response.status_code < 400:
+            return True
+        body = (response.text or "").lower()
+        # Only a clear capability rejection is a definitive "no".
+        if response.status_code in (400, 422) and any(
+            marker in body
+            for marker in (
+                "image",
+                "vision",
+                "multimodal",
+                "unsupported content type",
+                "invalid content",
+            )
+        ):
+            return False
+        return None
+
     async def health(
         self, connection: Connection, secret: Optional[str] = None
     ) -> dict[str, Any]:
@@ -210,9 +332,20 @@ class OpenAICompatibleProvider:
         temperature: float,
     ) -> AsyncIterator[ChatChunk]:
         config = connection.config or {}
+        # Pass through multimodal content parts; only stringify when needed by
+        # non-standard targets is not required for OpenAI-compatible APIs.
+        normalized_messages = []
+        for msg in messages:
+            if not isinstance(msg, dict):
+                continue
+            m = dict(msg)
+            if m.get("content") is None:
+                m["content"] = ""
+            normalized_messages.append(m)
+
         payload: dict[str, Any] = {
             "model": model,
-            "messages": messages,
+            "messages": normalized_messages,
             "stream": True,
             "temperature": temperature,
         }

@@ -113,8 +113,67 @@ def _text(content: Any) -> str:
                 parts.append(part)
             elif isinstance(part, dict) and part.get("type") in (None, "text"):
                 parts.append(str(part.get("text") or ""))
+            elif isinstance(part, dict) and part.get("type") == "image_url":
+                parts.append("[image]")
         return "".join(parts)
     return str(content or "")
+
+
+_ANTHROPIC_MEDIA_TYPES = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+
+
+def _content_blocks(content: Any) -> list[dict[str, Any]]:
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}] if content else []
+    if not isinstance(content, list):
+        text = str(content or "")
+        return [{"type": "text", "text": text}] if text else []
+    blocks: list[dict[str, Any]] = []
+    for part in content:
+        if isinstance(part, str):
+            if part:
+                blocks.append({"type": "text", "text": part})
+            continue
+        if not isinstance(part, dict):
+            continue
+        ptype = str(part.get("type") or "text")
+        if ptype == "text":
+            text = str(part.get("text") or "")
+            if text:
+                blocks.append({"type": "text", "text": text})
+        elif ptype == "image_url":
+            url = part.get("image_url")
+            if isinstance(url, dict):
+                url = url.get("url")
+            url = str(url or "")
+            if url.startswith("data:") and "," in url:
+                header, data = url.split(",", 1)
+                media_type = "image/png"
+                if ";" in header:
+                    media_type = header[5:].split(";", 1)[0].strip().lower() or media_type
+                if media_type in _ANTHROPIC_MEDIA_TYPES:
+                    blocks.append(
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": media_type,
+                                "data": data,
+                            },
+                        }
+                    )
+                else:
+                    blocks.append(
+                        {
+                            "type": "text",
+                            "text": f"[image omitted: unsupported media type {media_type}]",
+                        }
+                    )
+            elif url.startswith("http://") or url.startswith("https://"):
+                blocks.append({"type": "image", "source": {"type": "url", "url": url}})
+            elif url:
+                blocks.append({"type": "text", "text": f"[image: {url}]"})
+    return blocks
 
 
 def _convert_messages(
@@ -182,8 +241,9 @@ def _convert_messages(
             continue
 
         # Default: user message.
-        if content_text:
-            push("user", [{"type": "text", "text": content_text}])
+        blocks = _content_blocks(message.get("content"))
+        if blocks:
+            push("user", blocks)
 
     return "\n\n".join(system_parts), converted
 

@@ -100,9 +100,14 @@ export function Sidebar({
       </nav>
 
       <div className="side-footer">
-        <div className={`safety-chip safety-${safetyMode}`}>
+        <button
+          type="button"
+          className={`safety-chip safety-${safetyMode}`}
+          onClick={() => onView("settings")}
+          title={`Safety mode: ${safetyMode}. Click to change it in Settings.`}
+        >
           Safety: {safetyMode}
-        </div>
+        </button>
         {backendDown ? (
           <div className="side-warning">Backend offline</div>
         ) : (

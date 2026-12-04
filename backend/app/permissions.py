@@ -14,6 +14,7 @@ TIERS: dict[str, str] = {
     "model_info": "T0",
     "system_info": "T0",
     "screen_capture": "T0",
+    "image_read": "T0",
     "fs_write": "T1",
     "fs_delete": "T2",
     "shell_run": "T2",
@@ -85,7 +86,14 @@ def protection_reason(value: Optional[str]) -> Optional[str]:
 
 def decide(tool: str, args: dict[str, Any], settings: dict[str, Any]) -> tuple[str, str]:
     """Return (allow | ask | deny, human-readable reason)."""
-    tier = TIERS.get(tool, "T2")
+    known = TIERS.get(tool)
+    if known is None:
+        # An unknown tool name is a model mistake, not a user decision. Asking
+        # for approval here produced a 300-second wait for a tool that does not
+        # exist; deny instead so the model gets an immediate, actionable error
+        # and can retry with a real tool.
+        return "deny", f"unknown tool '{tool}'"
+    tier = known
     if tier == "T0":
         return "allow", "read-only action"
 
@@ -119,7 +127,9 @@ def decide(tool: str, args: dict[str, Any], settings: dict[str, Any]) -> tuple[s
             return "ask", f"{mode} mode requires approval for shell commands"
         return "allow", f"{mode} mode"
 
-    return "ask", "unknown tool policy"
+    # A tool that is declared in TIERS but has no rule above is a programming
+    # gap, not a user choice. Never surface that as an approval prompt.
+    return "deny", f"no policy for tool '{tool}'"
 
 
 def _display_args(args: dict[str, Any], max_string: int = 2500) -> dict[str, Any]:

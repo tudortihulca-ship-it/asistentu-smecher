@@ -214,6 +214,15 @@ TOOLS_SCHEMA: list[dict[str, Any]] = [
 # ------------------------------------------------------------------ tool names
 TOOL_NAMES: set[str] = {entry["function"]["name"] for entry in TOOLS_SCHEMA}
 
+
+def unknown_tool_message(name: str) -> str:
+    """Build the error message for an unknown tool, listing every valid name."""
+    return (
+        f"Unknown tool: {name}. Valid tool names are: "
+        f"{', '.join(sorted(TOOL_NAMES))}."
+    )
+
+
 # Models routinely call tools by a generic name they invented ("read", "ls",
 # "bash") instead of the advertised one. That used to land in the *unknown tool*
 # branch of permissions.decide(), which defaults to tier T2 and therefore raised
@@ -727,13 +736,9 @@ async def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         args = {}
     resolved = resolve_tool_name(name)
     if resolved is None:
-        available = ", ".join(sorted(TOOL_NAMES))
         return {
             "ok": False,
-            "error": (
-                f"Unknown tool: {name}. There is no tool with that name. "
-                f"Use one of: {available}."
-            ),
+            "error": unknown_tool_message(name),
             "unknown_tool": True,
         }
     name = resolved

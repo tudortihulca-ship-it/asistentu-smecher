@@ -115,10 +115,25 @@ class UnknownToolPolicyTests(unittest.TestCase):
     def test_unknown_tool_error_lists_valid_tools(self):
         import asyncio
 
+        message = tools.unknown_tool_message("totally_made_up")
         result = asyncio.run(tools.execute_tool("totally_made_up", {}))
         self.assertFalse(result["ok"])
         self.assertTrue(result.get("unknown_tool"))
-        self.assertIn("fs_read", result["error"])
+        self.assertEqual(result["error"], message)
+        for name in tools.TOOL_NAMES:
+            with self.subTest(name=name):
+                self.assertIn(name, result["error"])
+
+    def test_unknown_tool_message_lists_every_valid_name(self):
+        message = tools.unknown_tool_message("totally_made_up")
+        self.assertTrue(message.startswith("Unknown tool: totally_made_up."))
+        self.assertTrue(message.endswith("."))
+        self.assertEqual(
+            message,
+            "Unknown tool: totally_made_up. Valid tool names are: "
+            + ", ".join(sorted(tools.TOOL_NAMES))
+            + ".",
+        )
 
     def test_known_alias_executes(self):
         import asyncio

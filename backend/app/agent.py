@@ -907,10 +907,7 @@ class Agent:
         trace.tool_call(name, args)
 
         if resolved_name is None:
-            message = (
-                f"Unknown tool: {name}. Use one of: "
-                f"{', '.join(sorted(tools.TOOL_NAMES))}."
-            )
+            message = tools.unknown_tool_message(name)
             trace.error(message)
             return {
                 "result": {"ok": False, "error": message},

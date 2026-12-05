@@ -79,11 +79,39 @@ def _selftest() -> int:
         db.delete_session(session["id"])
         return "ok"
 
+    def grep_engine() -> str:
+        # grep silently degrades to a much slower Python walk if the ripgrep
+        # binary is missing from the bundle, so its presence is a build check,
+        # not a nice-to-have. Probe a file that certainly exists rather than the
+        # workspace, which is empty on a fresh install: an empty search returns
+        # no matches, and "no matches" cannot prove which engine ran.
+        import tempfile
+
+        from app import tools
+
+        rg = tools._rg_path()
+        if not rg:
+            raise RuntimeError("ripgrep binary not found next to the backend")
+        with tempfile.TemporaryDirectory(prefix="ace-grep-") as probe_dir:
+            probe = os.path.join(probe_dir, "probe.txt")
+            with open(probe, "w", encoding="utf-8") as handle:
+                handle.write("ripgrep probe target\n")
+            found = tools._grep("ripgrep", root=probe_dir)
+        if found.get("engine") != "ripgrep":
+            raise RuntimeError(
+                f"grep fell back to {found.get('engine')}: "
+                f"{found.get('note') or found.get('error') or 'no detail'}"
+            )
+        if not found.get("matches"):
+            raise RuntimeError("grep found no match in its own probe file")
+        return f"{rg} ({found.get('engine')})"
+
     print(f"[selftest] data dir: {os.environ.get('ACE_DATA_DIR') or '(default)'}")
     check("pillow", pillow)
     check("pillow-heif", heif)
     check("ocr-engine", ocr)
     check("image-pipeline", image_pipeline)
+    check("grep-engine", grep_engine)
     check("database", database)
     print(f"[selftest] {'PASSED' if not failures else f'{failures} FAILED'}")
     return 1 if failures else 0

@@ -116,7 +116,7 @@ class SafetyModeTests(unittest.TestCase):
         for mode in ("safe", "balanced", "trusted", "unrestricted"):
             settings_mod.update_settings({"safety_mode": mode})
             s = settings_mod.get_settings()
-            for tool in ("fs_read", "fs_list", "fs_search", "system_info"):
+            for tool in ("fs_read", "fs_list", "search_files", "grep", "system_info"):
                 self.assertEqual(
                     permissions.decide(tool, {"path": r"C:\Windows"}, s)[0],
                     "allow",

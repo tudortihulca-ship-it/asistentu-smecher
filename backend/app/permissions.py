@@ -11,11 +11,16 @@ TIERS: dict[str, str] = {
     "fs_list": "T0",
     "fs_read": "T0",
     "fs_search": "T0",
+    "search_files": "T0",
+    "grep": "T0",
     "model_info": "T0",
     "system_info": "T0",
     "screen_capture": "T0",
     "image_read": "T0",
     "fs_write": "T1",
+    # fs_edit changes an existing file, so it is a write (T1) — but it is a
+    # strictly narrower action than fs_write, which replaces the whole file.
+    "fs_edit": "T1",
     "fs_delete": "T2",
     "shell_run": "T2",
 }

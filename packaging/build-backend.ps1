@@ -31,6 +31,19 @@ try {
         throw "PyInstaller failed with exit code $LASTEXITCODE"
     }
 
+    # grep is backed by ripgrep. It ships as a Windows wheel, so the binary is in
+    # .venv\Scripts and is not a Python module PyInstaller would find by itself.
+    # Copy it beside the frozen backend so _rg_path() locates it at runtime; done
+    # as a required step rather than best-effort, because a build that silently
+    # loses it falls back to a much slower pure-Python search.
+    $rgSource = Join-Path $root '.venv\Scripts\rg.exe'
+    if (-not (Test-Path $rgSource)) {
+        throw "ripgrep binary missing: $rgSource. Run: .venv\Scripts\python.exe -m pip install ripgrep"
+    }
+    $distDir = Join-Path $root 'build\backend-dist\ace-backend'
+    Copy-Item -LiteralPath $rgSource -Destination (Join-Path $distDir 'rg.exe') -Force
+    Write-Output "Bundled ripgrep: $distDir\rg.exe"
+
     Write-Output "Backend built: build\backend-dist\ace-backend\ace-backend.exe"
 }
 finally {

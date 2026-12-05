@@ -6,3 +6,7 @@ keyring==25.7.0
 pillow-heif==1.9.0
 Pillow==13.0.0
 rapidocr-onnxruntime==1.4.4
+# Provides the ripgrep binary used by the grep tool. Installed as a wheel that
+# places rg.exe in the virtualenv; packaging\build-backend.ps1 copies it beside
+# the frozen backend.
+ripgrep==15.1.0

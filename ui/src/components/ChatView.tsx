@@ -153,6 +153,32 @@ function ToolList({ tools }: { tools: ToolActivity[] }) {
   );
 }
 
+function Waiting({ busy }: { busy: boolean }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const started = Date.now();
+    setElapsed(0);
+    const timer = setInterval(
+      () => setElapsed((Date.now() - started) / 1000),
+      200
+    );
+    return () => clearInterval(timer);
+  }, [busy]);
+
+  const seconds = Math.floor(elapsed);
+  return (
+    <div className="thinking" role="status" aria-live="polite">
+      <span />
+      <span />
+      <span />
+      <span className="thinking-time">
+        {busy ? "running tool" : "waiting for model"}
+        {seconds > 0 ? ` · ${seconds}s` : ""}
+      </span>
+    </div>
+  );
+}
+
 function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === "user";
   const meta =
@@ -502,11 +528,7 @@ export function ChatView({
                   {streaming ? (
                     <Markdown content={streaming} />
                   ) : (
-                    <div className="thinking">
-                      <span />
-                      <span />
-                      <span />
-                    </div>
+                    <Waiting busy={tools.some((t) => t.status === "running")} />
                   )}
                 </div>
               </div>

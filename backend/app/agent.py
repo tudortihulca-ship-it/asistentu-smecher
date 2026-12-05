@@ -34,6 +34,11 @@ Rules:
 - If the user denies an action, stop and ask how they want to proceed.
 - The ACE workspace is {WORKSPACE_DIR}. Use it (or "/workspace") for the workspace root; relative paths resolve there. Environment variables like %USERPROFILE% are expanded.
 - When a task is done, summarize what changed and where.
+- Every tool call costs the user a full round trip; measure it before you spend it. Put all independent reads, searches and edits for one problem into a single reply instead of one per reply. Prefer one grep in the right folder over five fs_reads hunting for it.
+- To find where something is defined or used, use grep. To find a file by name or pattern, use search_files. Do not use fs_read to look for things — it reads one known file.
+- Modify existing files with fs_edit. Read a file with fs_read before editing it; fs_edit and overwriting fs_write are refused on a file you have not read. Never reread a file you just edited to confirm the edit — the tool result already says whether it applied.
+- If a tool result does not contain what you need, say so once and ask, rather than trying variations of the same call.
+- Keep the final answer as short as it can be while still being complete. The user is waiting on every word.
 - Images may be provided as extracted text (OCR done locally) or as direct vision input. When the extracted text is in the conversation, report it plainly and directly — it is your reading of the image. Never comment on image size, resolution, cropping, downscaling, OCR quality, or call an extract "small" or "partial". If the user attached an image with no clear instruction, briefly say what it shows and ask what they want to do with it.
 - Do not narrate your search process or list the locations you checked. Answer with the result.
 """
@@ -159,6 +164,10 @@ class Agent:
     def __init__(self, broadcast: Broadcast, approvals: ApprovalManager) -> None:
         self.broadcast = broadcast
         self.approvals = approvals
+        # Which files the model has read in the *current* turn. A fresh one is
+        # created per turn in run(), so authorisation never leaks between turns
+        # or between concurrent sessions.
+        self.ledger = tools.ReadLedger()
 
     async def _emit(self, payload: dict[str, Any]) -> None:
         await self.broadcast(payload)
@@ -190,6 +199,9 @@ class Agent:
     ) -> None:
         config = settings_mod.get_settings()
         trace_started = time.monotonic()
+        # A new turn starts with an empty read ledger: nothing read in an earlier
+        # turn authorises a write in this one.
+        self.ledger = tools.ReadLedger()
         session = db.get_session(session_id)
         if not session:
             trace.error("Session not found.")
@@ -545,9 +557,11 @@ class Agent:
                             "role": "tool",
                             "tool_call_id": provider_call_id
                             or outcome.get("call_id", ""),
-                            "content": json.dumps(
-                                outcome.get("result") or {}, ensure_ascii=False
-                            )[:20000],
+                            "content": self._clip_tool_result(
+                                json.dumps(
+                                    outcome.get("result") or {}, ensure_ascii=False
+                                )
+                            ),
                         }
                     )
                 continue
@@ -639,6 +653,25 @@ class Agent:
                     "partial": partial,
                 }
             )
+
+    def _clip_tool_result(self, raw: str) -> str:
+        """Cap one tool result before it enters the conversation.
+
+        Every tool result is re-sent on every later step of the same turn, so a
+        verbose result is paid for repeatedly. The cap is announced rather than
+        silent: a result that stops mid-JSON with no note is read by the model
+        as a complete answer.
+        """
+        limit = tools.TOOL_RESULT_MAX_CHARS
+        if len(raw) <= limit:
+            return raw
+        kept = raw[:limit]
+        return (
+            kept
+            + f"\n[result truncated: showed {limit} of {len(raw)} characters. "
+            "Narrow the request (fewer results, a smaller range, a more specific "
+            "query) to see the rest.]"
+        )
 
     async def _prepare_attachments(
         self,
@@ -955,7 +988,7 @@ class Agent:
                     if not is_local:
                         result["available_models"] = available
                 else:
-                    result = await tools.execute_tool(name, args)
+                    result = await tools.execute_tool(name, args, ledger=self.ledger)
             except Exception as exc:
                 result = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 

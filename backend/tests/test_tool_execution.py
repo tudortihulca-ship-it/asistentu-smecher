@@ -138,7 +138,7 @@ class ToolExecutionTests(unittest.TestCase):
     def test_sequential_execution_keeps_model_order(self):
         agent, _, _ = self._agent()
         ids = []
-        for index, name in enumerate(["fs_list", "fs_read", "fs_search"]):
+        for index, name in enumerate(["fs_list", "fs_read", "search_files"]):
             outcome = self._run(agent, self._entry(name, index=index))
             ids.append(outcome["call_id"])
         self.assertEqual(ids, ["call-0", "call-1", "call-2"])

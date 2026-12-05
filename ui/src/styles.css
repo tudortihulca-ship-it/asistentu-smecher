@@ -882,8 +882,24 @@ button {
 
 .thinking {
   display: flex;
+  align-items: center;
   gap: 5px;
   padding: 6px 2px;
+}
+
+/* The elapsed counter sits on the line with the dots, so a 20-second wait
+   reads as progress instead of a frozen app. It must not inherit the dot
+   styling or the blink animation. */
+.thinking .thinking-time {
+  width: auto;
+  height: auto;
+  border-radius: 0;
+  background: none;
+  animation: none;
+  margin-left: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .thinking span {

@@ -1,8 +1,168 @@
 # ACE Handoff
 
-> Last updated: 2026-12-02  
-> Current shipped baseline: `v0.2.3` — portable `release/ACE-0.2.3.exe` built 2026-12-02  
-> Working tree: **dirty** — v0.2.3 vision-detection/accuracy work plus v0.2.2 image work and earlier in-flight model-picker/cost changes are uncommitted.
+> Last updated: 2026-12-05
+> Current version: `0.2.5` — the tool layer was rebuilt around speed and safety.
+> Working tree: dirty. Everything below is uncommitted.
+
+## v0.2.5 - Claude Code's tool shape, a real grep, and file edits that cannot lose data (2026-12-05)
+
+The user asked for Claude Code's tools specifically, because they are efficient.
+The valuable part of that design is not the surface area — it is four contracts
+that make a tool loop reliable, plus the fact that `Grep` is backed by ripgrep.
+Those are now implemented. `WebFetch`, subagents, todo lists and git tools are
+deliberately not.
+
+### The tool set after this change (12 tools)
+
+| Tool | Purpose |
+|---|---|
+| `fs_list` | list a folder |
+| `fs_read` | numbered lines, `offset`/`limit`, paging footer |
+| `search_files` | locate a file by name or glob. Never reads a body |
+| `grep` | search text inside files, backed by **ripgrep** |
+| `fs_write` | create a file, or replace one that was read |
+| `fs_edit` | exact `old_string`→`new_string` replace |
+| `fs_delete` | move to Recycle Bin |
+| `shell_run` | PowerShell |
+| `screen_capture` | screenshot |
+| `image_read` | local OCR text |
+| `model_info` / `system_info` | introspection |
+
+`search_files` and `grep` are **separate tools**, as in Claude Code, because
+locating a file and searching text inside files are different questions. The
+single merged tool answered both badly (see the defect table below).
+
+### grep is backed by ripgrep, and that is the main speed win
+
+ripgrep ships as a Windows wheel (`ripgrep==15.1.0`), so `pip install` places
+`rg.exe` in `.venv\Scripts`. `packaging\build-backend.ps1` **requires** it and
+copies it beside the frozen backend; a build without it fails loudly rather than
+shipping a slow fallback.
+
+Measured on this repo:
+
+| Engine | Time |
+|---|---|
+| ripgrep | **30 ms** |
+| previous pure-Python walk | 461 ms |
+
+It also honours `.gitignore`, so searches no longer wade through
+`node_modules`, `.venv` or `dist`. A pure-Python `_grep_python` fallback still
+exists for the case where the binary is somehow lost, and a test asserts the two
+produce identical matches.
+
+### Read-before-edit: the data-loss hole is closed
+
+This was the missing fourth contract. It was verified live before being fixed: a
+10 KB file could be replaced with `"oops"` by a model that had never opened it,
+because `fs_write(overwrite=true)` only asked "are you sure?" — and the refusal
+message itself said *"Set overwrite=true to replace it"*, which is exactly the
+advice that emptied a file earlier in this project.
+
+Now a per-turn `ReadLedger` records which files the model has read and at what
+`mtime_ns`:
+
+* `fs_edit` and `fs_write(overwrite=true)` **refuse** a file that was not read
+  this turn, and say to read it first.
+* They also refuse if the file changed on disk **after** it was read, so the
+  model's copy cannot be silently stale.
+* A successful write records the new version, so a second edit in the same turn
+  needs no redundant read.
+* The ledger is created per turn in `Agent.run()` and is **not** shared between
+  sessions. A module global would have let a read in one chat authorise a
+  destructive write in another.
+
+`fs_write`'s refusal message was rewritten to stop coaching the destructive path
+and to point at `fs_edit` instead.
+
+### CRLF bug found by the new tests
+
+The ledger tests exposed a silent corruption: `_fs_edit` read the file with
+universal newlines and wrote it back the same way, so **editing one line of a
+Windows file converted every line ending in it from CRLF to LF** and reported
+success. Both directions are now handled: the edit is applied with
+`newline=""` (preserving the file's own endings), and `old_string` copied out of
+`fs_read` (which normalises to LF for display) is translated to the file's
+convention before matching.
+
+### Failed-edit diagnostics
+
+A failed `old_string` used to say only "does not appear", leaving the model to
+guess — and each guess is a full 20–90 s round trip. It now diagnoses the four
+common causes: copied `fs_read` line numbers, a CRLF/LF mismatch, whitespace
+differences, and a typo (it shows the closest real line via `difflib`). An
+unrelated string still gets no false lead, which is asserted by a test.
+
+### Latency findings (recorded because they change the design)
+
+| Measurement | Result |
+|---|---|
+| Bare "Say OK", 106-char payload, raw HTTP | 4.1 s – 47.5 s, identical requests |
+| Same call three times in a row | 23.4 s → 32.6 s → 38.7 s |
+| Relay "streaming" a 20-item answer | 8 events, 3 in a 0.22 s burst after 19 s |
+| A real turn with one tool call, before | 87 s (3 round trips) |
+| The same question, after | **21 s (1 round trip)** |
+
+**The relay buffers and does not stream.** User-visible time is full generation
+time regardless. Prompt size barely predicts latency (a 26-token payload took
+20 s), so shaving the system prompt is inside the noise. **The only lever ACE
+owns is the number of round trips per turn**, which is why the tool layer — not
+token count — was the target.
+
+### Measured result on the real relay
+
+| Task | Before | After |
+|---|---|---|
+| "Where is SYSTEM_PROMPT defined?" | 87.2 s / 3 calls | **37.3 s / 1 call** |
+| List `.py` files in a folder | 76.7 s / 3 calls | **61.2 s / 1 call** |
+| Single fact | 19.6 s | 5–21 s (0 calls, relay variance) |
+
+One sample each; the relay's variance is larger than the difference between
+some of these. The call counts are exact and are the number that matters.
+
+### UI: an honest wait indicator
+
+The relay is silent for 15–30 s and then answers at once, which reads as a
+frozen app. The thinking indicator now shows `waiting for model · 14s`, or
+`running tool` while a tool executes. It is a counter, not a fake progress bar.
+
+### Two further round trips removed
+
+* **`fs_read` on a folder now lists it** instead of failing with "That is a
+  folder". The model then had to call `fs_list`, then search anyway: 3 calls /
+  76.7 s became 2 calls / 17.7 s.
+* **A glob without a `mode` is inferred as a file search.** `fs_search("*.py")`
+  used to run a *text* search for the literal string and return 3 unrelated hits.
+
+### Verification
+
+- `npm run test:backend`: **192 tests** (was 143 at the start of this work).
+  New: `test_file_edit.py` (file-edit contract, read ledger, CRLF preservation,
+  diagnostics), `test_search_performance.py` (split search contracts, ripgrep vs
+  fallback agreement).
+- `check:backend`, `tsc --noEmit`, `build:ui` clean.
+- Frozen `ACE_SELFTEST=1`: **PASSED**, including `grep-engine` confirming ripgrep
+  is present in the bundle and actually used.
+- Packaged `ACE_SMOKE=1` `ACE_SMOKE_IMAGE=1`: startup and image pipeline OK.
+- Live relay: `grep` and `search_files` each answered in one call; read-before-edit
+  refused an unread edit through the agent's real unrestricted-mode path.
+- `release\ACE-0.2.5.exe` rebuilt (188.7 MB). Older builds deleted at the user's
+  request — only the current one is kept.
+
+### Decisions worth keeping
+
+- **ripgrep is a build requirement, not an optimisation.** A missing binary must
+  fail the build; grep silently degrading to Python is a 15x slowdown nobody
+  would notice until they blamed the app.
+- **Read-before-edit is per turn and per agent.** Not a module global, not
+  persisted between turns. Cheap to re-read, expensive to corrupt.
+- **The relay buffers; do not design around token counts.** Measured, not assumed.
+- **`fs_edit` is separate from `fs_write` and always will be.** Conflating them
+  produced actual data loss.
+- **Search is two tools, not one mode switch.** The merged version returned a
+  filename when asked where a function was defined.
+
+
 
 ## Purpose
 

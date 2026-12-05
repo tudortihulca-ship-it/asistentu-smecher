@@ -1,6 +1,6 @@
 # ACE — Personal AI Assistant for Windows
 
-**Version 0.2.4** (correct document reading + faster turns)
+**Version 0.2.5** (fast, safe file tools)
 
 A desktop assistant: Electron + React UI, Python core, safe computer tools, real
 approval prompts and a full audit trail. v0.2.0 added first-class cloud
@@ -12,9 +12,12 @@ screenshot text is no longer corrupted, and a failed vision request degrades to
 text instead of killing the answer. v0.2.4 makes document reading correct -
 two-column pages keep their reading order and small text is enlarged before OCR -
 and cuts turn time by warming the OCR engine, replacing the PowerShell screenshot
-path, and no longer stalling on invented tool names.
+path, and no longer stalling on invented tool names. v0.2.5 rebuilds the file
+tools: editing is a surgical string replace instead of a whole-file overwrite,
+reads are numbered and paged, search has separate name/content/count modes, and
+turns need fewer model round trips - which is the only latency ACE actually owns.
 
-## What works in v0.2.4
+## What works in v0.2.5
 
 - Streaming chat with saved sessions (SQLite) and a grouped model picker
 - **Image input**: attach, paste, or drag-and-drop images (PNG, JPEG, WebP, BMP,
@@ -77,10 +80,18 @@ path, and no longer stalling on invented tool names.
   trust warning (plugins are trusted in-process Python, not sandboxed)
 - Settings hover-help: ~700 ms delay, keyboard focus, tap/click the icon, ARIA
   labels, and descriptions that include defaults and impact
-- Agent tools:
-  - list / read / search / write / delete files (delete goes to Recycle Bin)
-  - search matches file names first, and only reads file contents if no name
-    matches, so "where is this file?" answers immediately
+- Agent tools (the same shape as Claude Code's):
+
+  - `fs_read` — numbered lines and paging, so a large file is read in windows
+    and the model always knows where it stopped
+  - `fs_edit` — change part of a file by replacing one exact block; the rest of
+    the file is never touched
+  - `search_files` — locate a file by name or `**/*.py` glob; never reads a body
+  - `grep` — search inside files with **ripgrep** (measured 30 ms vs 461 ms for
+    the previous implementation), returning every matching `path:line: text`
+  - `fs_write` / `fs_delete` — create a file; delete moves it to the Recycle Bin
+  - **A file must be read before it can be edited or overwritten**, and again if
+    it changed on disk in between — so an edit can never clobber an unseen file
   - PowerShell commands
   - screenshots
   - system info
@@ -90,7 +101,7 @@ path, and no longer stalling on invented tool names.
 - Audit log with an Activity view
 - Session usage badge with tokens and estimated cost
 
-Not in v0.2.4: semantic memory (planned next), image/3D generation,
+Not in v0.2.5: semantic memory (planned next), image/3D generation,
 browser control, installer, plugin signing or sandboxing.
 
 ## Requirements
@@ -103,7 +114,7 @@ browser control, installer, plugin signing or sandboxing.
 
 ## Run the exe (easiest)
 
-`release\ACE-0.2.4.exe` is a portable single-file build with the Python backend
+`release\ACE-0.2.5.exe` is a portable single-file build with the Python backend
 bundled (including the local OCR engine). Double-click it — no Python, Node.js
 or terminal needed.
 
@@ -125,7 +136,7 @@ npm run dist
 
 This builds the UI, bundles the backend with PyInstaller (install it with
 `.venv\Scripts\python.exe -m pip install pyinstaller`) and packages
-`release\ACE-0.2.4.exe` with electron-builder.
+`release\ACE-0.2.5.exe` with electron-builder.
 
 After building, you can verify the bundled runtime (Pillow, HEIC support, OCR
 models, image pipeline, database) without opening the UI:

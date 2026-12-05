@@ -25,7 +25,7 @@ os.environ["ACE_SECRET_STORE"] = "memory"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import db  # noqa: E402
+from app import db, tools  # noqa: E402
 from app.agent import Agent  # noqa: E402
 from app.permissions import ApprovalManager  # noqa: E402
 
@@ -55,8 +55,6 @@ class ToolExecutionTests(unittest.TestCase):
         return Agent(broadcast, approvals), events, approvals
 
     def _entry(self, name, *, index=0, path=None, args=None):
-        from app import tools
-
         resolved = tools.resolve_tool_name(name)
         if args is None:
             args = {"path": path or str(Path(_TEMP_DATA) / "missing.txt")}
@@ -104,6 +102,15 @@ class ToolExecutionTests(unittest.TestCase):
         self.assertFalse(outcome["result"]["ok"])
         self.assertIn("Unknown tool", outcome["result"]["error"])
         self.assertIn("fs_read", outcome["result"]["error"])
+
+    def test_unknown_tool_error_matches_dispatcher(self):
+        agent, _, approvals = self._agent()
+        result = self._run(agent, self._entry("made_up_tool"))["result"]
+        self.assertEqual(approvals.asked, [])
+        self.assertIs(result["ok"], False)
+        self.assertEqual(
+            result["error"], tools.unknown_tool_message("made_up_tool")
+        )
 
     def test_deleting_alias_still_asks(self):
         agent, _, approvals = self._agent()
